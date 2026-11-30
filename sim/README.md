@@ -98,6 +98,8 @@ flattened.
   symbols; they are not anyone's traffic.
 - With `--strong AUDIO_HZ DB`: one FT8-shaped station (random symbols, steady level) that
   many dB above the per-bin noise floor. Used only for the `leakage-synth` screenshots.
+- `gen_cw_contest.py`: a whole CW contest, nothing real in it. Callsigns start with the
+  digit 0, a prefix no country has. Used only for the `cw-contest` screenshots.
 
 A live web-SDR capture was the first choice of source and was not used: the session this
 was built in could not make the recording.
@@ -114,6 +116,17 @@ Three sets, all from the same four IF files:
   and 1.25x from 25 kHz, so 6.25 kHz stands in for the stock 6K; 25 kHz and 2.5 kHz match
   exactly. All its panadapter settings are at their defaults (PANPERF HIGH, 16384 bins).
 - `screenshots/compare/*.png`: the two panadapter crops side by side, labelled.
+
+- `screenshots/after/extra/*.png`: more from `ftx-queue` only (`shoot_more.py`), showing
+  what the stock panadapter cannot do at all. The view is moved with simulated mouse input
+  (`view.py`: double-click, wheel, drag), the dial is not touched.
+  - `ft8-band`, `ft8-zoom`, `ft8-fsk`: the dial stays on 14.074.000 in FT8 mode while the
+    view is panned over the FT8 segment and zoomed from 3.1 kHz down to 156 Hz.
+  - `cw-contest`: a synthetic CW contest (`gen_cw_contest.py`, about 60 run stations in
+    25 kHz) in CW mode at 28 WPM, from the full 25 kHz down to 250 Hz.
+  - Names ending in a setting (`_panbins4096`, `_wfspd120`, `_wfspd150`, `_wpm12`,
+    `_usbmode`) have that one setting changed from its default; everything else is at
+    defaults. The `_usbmode` pair shows the same CW stations without the CW handling.
 
 Each view comes twice: `_full` is the whole 1280x720 screen and `_pan` is the panadapter
 alone. Both are pixel-doubled (nearest neighbour), so `_full` is 2560x1440. The
@@ -137,6 +150,13 @@ average about 3, so it is mostly black with blue speckle. A station then turns r
 about 30 dB over the floor in one 46.875 Hz bin.
 
 ## Things to know
+
+- CW mode. The sBitx lowers its first oscillator by the CW pitch in CW mode
+  (`radio_tune_to()`), so a station exactly on the dial frequency arrives 600 Hz above the
+  IF centre, is heard at 600 Hz (measured from the simulated speaker output, see
+  `SBITX_SIM_SPEAKER` in `alsa_stub.c`) and is drawn at dial + 600 Hz, under the pitch
+  marker. The simulator has no oscillator, so a CW-mode IF file has to carry that shift
+  (`gen_cw_contest.py --if-shift`).
 
 - The display FFT in this code is already Hann-windowed (`rx_linear()` in `src/sbitx.c`
   multiplies by `spectrum_window` before `plan_spectrum`). The skirts in the leakage

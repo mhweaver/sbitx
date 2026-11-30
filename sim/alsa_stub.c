@@ -23,6 +23,9 @@
  * Environment:
  *   SBITX_SIM_IF       path of the IF file. Unset or unreadable: the receiver hears silence.
  *   SBITX_SIM_GAIN_DB  gain applied to the file's samples (default 0)
+ *   SBITX_SIM_SPEAKER  if set, everything the app plays on the main codec (the speaker
+ *                      audio; S32_LE stereo at 96 kHz) is appended to this file, so the
+ *                      receiver can be listened to or measured
  */
 #include <alsa/asoundlib.h>
 #include <errno.h>
@@ -44,6 +47,7 @@ struct _snd_pcm {
 	unsigned int rate;
 	unsigned int channels;
 	int is_if_source;       /* main codec capture: plays the IF file */
+	FILE *speaker;          /* main codec playback: optional dump of the speaker audio */
 	int clock_started;
 	struct timespec due;    /* wall-clock (monotonic) time at which the next frame is due */
 	uint64_t pos;           /* next frame of the IF file */
@@ -107,6 +111,8 @@ int snd_pcm_open(snd_pcm_t **pcm, const char *name, snd_pcm_stream_t stream, int
 	h->is_if_source = stream == SND_PCM_STREAM_CAPTURE && name && strstr(name, MAIN_CARD);
 	if (h->is_if_source)
 		load_if_file();
+	if (stream == SND_PCM_STREAM_PLAYBACK && name && strstr(name, MAIN_CARD) && getenv("SBITX_SIM_SPEAKER"))
+		h->speaker = fopen(getenv("SBITX_SIM_SPEAKER"), "ab");
 	fprintf(stderr, "[sim] snd_pcm_open %s %s%s\n", name ? name : "(null)",
 		stream == SND_PCM_STREAM_CAPTURE ? "capture" : "playback",
 		h->is_if_source ? " <- IF file" : "");
@@ -114,7 +120,13 @@ int snd_pcm_open(snd_pcm_t **pcm, const char *name, snd_pcm_stream_t stream, int
 	return 0;
 }
 
-int snd_pcm_close(snd_pcm_t *pcm) { free(pcm); return 0; }
+int snd_pcm_close(snd_pcm_t *pcm)
+{
+	if (pcm->speaker)
+		fclose(pcm->speaker);
+	free(pcm);
+	return 0;
+}
 int snd_pcm_prepare(snd_pcm_t *pcm) { (void)pcm; return 0; }
 int snd_pcm_drop(snd_pcm_t *pcm) { (void)pcm; return 0; }
 int snd_pcm_drain(snd_pcm_t *pcm) { (void)pcm; return 0; }
@@ -167,7 +179,8 @@ snd_pcm_sframes_t snd_pcm_avail(snd_pcm_t *pcm)
 
 snd_pcm_sframes_t snd_pcm_writei(snd_pcm_t *pcm, const void *buffer, snd_pcm_uframes_t size)
 {
-	(void)pcm; (void)buffer;
+	if (pcm->speaker)
+		fwrite(buffer, sizeof(int32_t) * pcm->channels, size, pcm->speaker);
 	return (snd_pcm_sframes_t)size;
 }
 
