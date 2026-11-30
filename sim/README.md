@@ -48,6 +48,25 @@ sim/run.sh stop
 `sim/shoot.py IF_DIR OUT_DIR` does all of the views in `screenshots/` in one go; the
 `gen_if.py` arguments for the four IF files it needs are listed at the top of that script.
 
+To run a different branch with the same stand-ins, check it out somewhere else and point
+the scripts at it (the `sim/` directory itself stays on this branch):
+
+```bash
+git worktree add --detach /tmp/sbitx-after origin/ftx-queue
+```
+
+```bash
+export SBITX_SIM_SRC=/tmp/sbitx-after SBITX_SIM_OUT=/tmp/sbitx-after-build SBITX_SIM_RUN=/tmp/sbitx-sim-after
+```
+
+```bash
+sim/build.sh && sim/shoot.py IF_DIR OUT_DIR --zoom-ui
+```
+
+The worktree needs `ft8_lib` and `clu` too (`git submodule update --init` in it, or
+symlink this checkout's). `--zoom-ui` is for builds with the high-definition panadapter,
+which has no SPAN setting: the script zooms with simulated mouse input instead.
+
 The app runs from a private copy of `data/` and `web/` (in `$SBITX_SIM_RUN`, default
 `/tmp/sbitx-sim`), so the checkout's `data/` is never written to. It listens on its usual
 ports (8080 web, 8081 remote control, 4532 hamlib).
@@ -85,9 +104,20 @@ was built in could not make the recording.
 
 ## Screenshots
 
-`screenshots/` holds each view twice: `_full` is the whole 1280x720 screen and `_pan` is
-the panadapter alone. Both are pixel-doubled (nearest neighbour), so `_full` is 2560x1440.
-The application drew everything in them; the stand-ins only supplied input.
+Three sets, all from the same four IF files:
+
+- `screenshots/*.png`: **before**, the stock panadapter (`main`, `adabdd7`).
+- `screenshots/after/*.png`: **after**, the `ftx-queue` branch (`ada8c74`), which carries
+  the high-definition panadapter. Same dial, mode and settings, view centred on the dial,
+  and each one taken at the same 15-second slot of the recording as its "before", so the
+  newest slot on screen holds the same stations in both. That build zooms in steps of 2x
+  and 1.25x from 25 kHz, so 6.25 kHz stands in for the stock 6K; 25 kHz and 2.5 kHz match
+  exactly. All its panadapter settings are at their defaults (PANPERF HIGH, 16384 bins).
+- `screenshots/compare/*.png`: the two panadapter crops side by side, labelled.
+
+Each view comes twice: `_full` is the whole 1280x720 screen and `_pan` is the panadapter
+alone. Both are pixel-doubled (nearest neighbour), so `_full` is 2560x1440. The
+application drew everything in them; the stand-ins only supplied input.
 
 | View | Dial, mode | Settings changed from default | Signals |
 |---|---|---|---|

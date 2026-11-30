@@ -12,7 +12,10 @@
 set -euo pipefail
 
 SIM=$(cd "$(dirname "$0")" && pwd)
-ROOT=$(dirname "$SIM")
+# SBITX_SIM_SRC / SBITX_SIM_OUT: as for build.sh. Use a different SBITX_SIM_RUN per source
+# tree, because data/ and web/ are copied from the tree only once.
+ROOT=${SBITX_SIM_SRC:-$(dirname "$SIM")}
+OUT=${SBITX_SIM_OUT:-$SIM/build}
 RUN=${SBITX_SIM_RUN:-/tmp/sbitx-sim}
 APP=$RUN/home/sbitx
 export DISPLAY=${SBITX_SIM_DISPLAY:-:99}
@@ -31,7 +34,7 @@ start)
 	cp -a "$ROOT/sbitx_icon.png" "$APP/" 2>/dev/null || true
 	printf '#!/bin/sh\nexit 0\n' > "$APP/update-cty.sh"   # no network fetches from the sim
 	chmod +x "$APP/update-cty.sh"
-	cp "$SIM/build/sbitx" "$APP/sbitx"
+	cp "$OUT/sbitx" "$APP/sbitx"
 	if [ ! -f "$APP/data/sbitx.db" ]; then
 		(cd "$APP/data" && sqlite3 sbitx.db < create_db.sql && sqlite3 sbitx.db < add_ftx_rules.sql)
 	fi

@@ -7,14 +7,17 @@
 #   -lasound                   -> sim/alsa_stub.c (feeds a recorded/synthetic IF file)
 #   bit-banged I2C writes      -> sim/i2c_wrap.c via -Wl,--wrap
 #
-# Output: sim/build/sbitx
+# Output: sim/build/sbitx (or $SBITX_SIM_OUT/sbitx)
 #
 # Usage: sim/build.sh [--deps]     (--deps also apt-installs the build dependencies)
 set -euo pipefail
 
 SIM=$(cd "$(dirname "$0")" && pwd)
-ROOT=$(dirname "$SIM")
-OUT=$SIM/build
+# SBITX_SIM_SRC: the sBitx source tree to build (default: the one this script sits in).
+# Point it at a checkout of another branch to build that with the same stand-ins;
+# set SBITX_SIM_OUT too so the two builds do not share object files.
+ROOT=${SBITX_SIM_SRC:-$(dirname "$SIM")}
+OUT=${SBITX_SIM_OUT:-$SIM/build}
 cd "$ROOT"
 
 if [ "${1:-}" = "--deps" ]; then
