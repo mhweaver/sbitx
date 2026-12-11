@@ -8,8 +8,9 @@
 #   --replace       stop an sbitx that is already running (the codec cannot be shared)
 #   --no-browser    start only sbitx and the PTT bridge (for qtel, or a browser you start)
 #   --svxlink       use SvxLink instead of the browser: no Chromium, no PTT bridge
-#   --connect NODE  with --svxlink: connect to this EchoLink node once logged in
-#                   (9999 is the echo test server). Later: echolink/svx.sh connect NODE
+#   --connect NODE  with --svxlink: stay connected to this EchoLink node (9999 is the
+#                   echo test server). SvxLink dials once logged in, and again every 30 s
+#                   for as long as the connection is down.
 #   --parrot        with --svxlink: local echo test, no EchoLink and no network. Hold the
 #                   PTT, speak, release: SvxLink plays your words back through the radio.
 #
@@ -98,6 +99,7 @@ grep -q 'EchoLink mode: RF transmit is disabled' "$STATE/sbitx.log" ||
 
 # ---- SvxLink: reads the mic from one loopback, plays EchoLink audio into the other
 if [ "$SVX" = 1 ]; then
+	[ "$PARROT" = 0 ] && SVX_AUTOCON=$NODE
 	write_svxlink_conf
 	: >"$SVX_LOG"
 	"$SVXLINK" --config="$SVX_DIR/svxlink.conf" >"$SVX_LOG" 2>&1 &
@@ -127,18 +129,20 @@ if [ "$SVX" = 1 ]; then
 	done
 	if grep -q 'EchoLink directory status changed to ON' "$SVX_LOG"; then
 		say "logged in to EchoLink"
-		if [ -n "$NODE" ]; then
-			say "connecting to node $NODE"
-			sleep 5   # a login this fresh is not always known to the other station yet
-			svx_connect "$NODE" || say "carrying on without a connection"
-		else
-			say "connect to a station with: echolink/svx.sh connect NODE   (9999 = echo test)"
-		fi
 	else
 		say "WARNING: no EchoLink login after 30 s (wrong callsign or password, or no network)."
-		say "         SvxLink keeps trying. See: echolink/svx.sh status"
+		say "         SvxLink keeps trying."
 	fi
-	say "running. Close sbitx (or run echolink/stop.sh) to end."
+	if [ -n "$NODE" ]; then
+		say "SvxLink will connect to node $NODE by itself and keep trying every 30 s."
+		say "CONNECTED below means it worked. If it only ever shows CONNECTING and"
+		say "DISCONNECTED, no answer is coming back: see the SvxLink section of echolink/README.md"
+	else
+		say "connect to a station with: echolink/svx.sh connect NODE   (9999 = echo test)"
+	fi
+	say "running. Close sbitx (or run echolink/stop.sh) to end. Connection events follow."
+	svx_watch &
+	echo $! >"$STATE/svxwatch.pid"
 	wait "$SBITX_PID"
 	exit 0
 fi

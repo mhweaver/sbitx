@@ -115,7 +115,11 @@ The first run creates `~/.config/sbitx-echolink/station.conf` and stops. Put you
 EchoLink callsign and password in it and run the command again. Only one program can be
 logged in with a callsign at a time, so log out of the EchoLink phone app and web page.
 
-`--connect 9999` connects to the echo test server once logged in. While it runs:
+`--connect 9999` keeps SvxLink connected to the echo test server: it dials once logged in
+and again every 30 seconds for as long as the connection is down. The terminal shows each
+change (`CONNECTING`, `CONNECTED`, `DISCONNECTED`) as it happens.
+
+Without `--connect`, or to look at what is going on:
 
 ```bash
 echolink/svx.sh connect 9999
@@ -128,6 +132,9 @@ echolink/svx.sh disconnect
 ```bash
 echolink/svx.sh status
 ```
+
+After a `disconnect`, a station given with `--connect` is dialled again within 30 seconds;
+start without `--connect` to choose stations by hand.
 
 Node numbers need 4 digits or more. `connect` waits for SvxLink to report the connection
 and tries up to four times. `status` shows SvxLink's log: `EchoLink directory status

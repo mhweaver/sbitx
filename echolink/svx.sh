@@ -21,7 +21,7 @@ disconnect)
 	grep -E 'QSO state changed|ctivating module' "$SVX_LOG" | tail -2
 	;;
 status)
-	if kill -0 "$(cat "$STATE/svxlink.pid" 2>/dev/null)" 2>/dev/null; then
+	if svx_running; then
 		echo "SvxLink is running (pid $(cat "$STATE/svxlink.pid"))."
 	else
 		echo "SvxLink is not running."
@@ -44,6 +44,9 @@ diag)
 		echo "   ${s#*  }: ${st:-no such device}${own:+, pid $own ($(cat /proc/$own/comm 2>/dev/null))}"
 		[ -n "$hw" ] && [ "$hw" != "closed " ] && echo "        $hw"
 	done
+	echo "== SvxLink's PTYs (sql = PTT from sbitx, dtmf = commands)"
+	ls -l "$SVX_DIR" 2>&1 | grep -E ' (sql|dtmf)( |$)' | sed 's/^/   /'
+	for f in "$SQL_PTY" "$DTMF_PTY"; do [ -e "$f" ] || echo "   MISSING or dangling: $f"; done
 	echo "== what SvxLink saw"
 	echo "   PTT presses (squelch opened):            $(count 'squelch is OPEN')"
 	echo "   times it played audio towards the radio: $(count 'Turning the transmitter ON')   (includes one when a module is switched on)"

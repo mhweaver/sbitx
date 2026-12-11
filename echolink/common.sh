@@ -157,12 +157,17 @@ CALLSIGN=$call
 PASSWORD=$pass
 SYSOPNAME=$name
 LOCATION=$loc
-# one conversation at a time, and nobody can call in
-MAX_QSOS=1
-MAX_CONNECTIONS=2
+# Nobody can call in (REJECT_INCOMING). The limits are not 1 because SvxLink also
+# counts a station it has just disconnected from, and then refuses to dial again.
+MAX_QSOS=4
+MAX_CONNECTIONS=5
 REJECT_INCOMING=^.*\$
 LINK_IDLE_TIMEOUT=0
 DESCRIPTION="sBitx in EchoLink mode (no RF)\n"
+${SVX_AUTOCON:+# stay connected to this node: dial when logged in, and again whenever the}
+${SVX_AUTOCON:+# connection is lost or does not come up}
+${SVX_AUTOCON:+AUTOCON_ECHOLINK_ID=$SVX_AUTOCON}
+${SVX_AUTOCON:+AUTOCON_TIME=30}
 ${proxy:+PROXY_SERVER=$proxy}
 ${proxy:+PROXY_PORT=$(station_get PROXY_PORT)}
 ${proxy:+PROXY_PASSWORD=$(station_get PROXY_PASSWORD)}
@@ -171,9 +176,34 @@ EOT
 }
 
 # send DTMF digits to SvxLink ("9999#")
+svx_running() { kill -0 "$(cat "$STATE/svxlink.pid" 2>/dev/null)" 2>/dev/null; }
+
 svx_cmd() {
-	[ -e "$DTMF_PTY" ] || { echo "echolink: SvxLink is not running (no $DTMF_PTY)" >&2; return 1; }
-	printf '%s' "$1" >"$DTMF_PTY"
+	# SvxLink sometimes replaces its command PTY; give a new one a moment to appear
+	for _ in 1 2 3 4 5 6; do [ -e "$DTMF_PTY" ] && break; sleep 0.5; done
+	if [ ! -e "$DTMF_PTY" ]; then
+		if svx_running; then
+			echo "echolink: SvxLink is running but its command channel ($DTMF_PTY) is gone." >&2
+			echo "          Restart with echolink/start.sh; echolink/svx.sh diag shows why." >&2
+		else
+			echo "echolink: SvxLink is not running. Start it with echolink/start.sh --svxlink" >&2
+		fi
+		return 1
+	fi
+	# nocreat: never leave an ordinary file where SvxLink wants to put its PTY
+	printf '%s' "$1" | dd of="$DTMF_PTY" conv=nocreat,notrunc status=none
+}
+
+# Print SvxLink's login and connection events as they happen (runs until stopped)
+SVX_WATCH_RE='QSO state changed|directory status changed|Trying autoconnect|\*\*\* ERROR'
+svx_watch() {
+	local seen=0 n
+	while sleep 2; do
+		n=$(grep -cE "$SVX_WATCH_RE" "$SVX_LOG" 2>/dev/null)
+		[ "${n:-0}" -gt "$seen" ] || continue
+		grep -E "$SVX_WATCH_RE" "$SVX_LOG" | tail -n $((n - seen)) | sed 's/^/echolink: SvxLink: /'
+		seen=$n
+	done
 }
 
 # is the EchoLink module the active one? (SvxLink logs each change)
