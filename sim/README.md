@@ -40,6 +40,9 @@ exits 0 only if every check passes:
 3. **Transmit.** With the PTT down, a 700 Hz tone on the mic comes out of the "sbitx to
    app" loopback, and the speaker is silent. A 10 ms PTT glitch is ignored.
 4. **Sideband.** Switching the receiver to LSB drops the tone by more than 50 dB.
+5. **SvxLink squelch PTY.** With `SBITX_EL_SQL_PTY` set, sbitx writes `O` for each press
+   and `Z` for each release, repeats the state as a heartbeat, and carries on after the
+   PTY has been replaced (SvxLink restarted).
 
 ## Test hooks
 

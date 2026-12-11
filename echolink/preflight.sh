@@ -32,6 +32,16 @@ if [ -x "$SBITX_DIR/sbitx" ] && "$SBITX_DIR/sbitx" --help | grep -q -- --echolin
 else
 	echo "   $SBITX_DIR/sbitx: missing, or built without --echolink"
 fi
+if v=$(find_svxlink); then
+	echo "   $v: found (only needed for start.sh --svxlink)"
+	if pgrep -x svxlink >/dev/null && ! kill -0 "$(cat "$STATE/svxlink.pid" 2>/dev/null)" 2>/dev/null; then
+		echo "   WARNING: a svxlink not started by start.sh is running. The packaged service uses the"
+		echo "            radio's sound card. Stop it with: sudo systemctl disable --now svxlink"
+	fi
+	[ -f "$STATION" ] && echo "   $STATION: callsign $(station_get CALLSIGN)" || echo "   $STATION: not created yet"
+else
+	echo "   svxlink: not installed (only needed for start.sh --svxlink)"
+fi
 pgrep -x sbitx >/dev/null && echo "   sbitx is running (pid $(pgrep -x sbitx | tr '\n' ' '))"
 
 echo; echo "== GPIO (BCM 23 = T/R line, must read lo; BCM 4 = hand-mic PTT, lo while pressed)"

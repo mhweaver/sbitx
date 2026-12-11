@@ -77,6 +77,74 @@ defaults back and unloads the two modules it loaded. Other programs that play so
 that time are also heard through the sBitx receiver. With no sound server, Chromium is
 pointed at the ALSA devices directly.
 
+## SvxLink instead of the browser
+
+`start.sh --svxlink` uses [SvxLink](https://www.svxlink.org/) as the EchoLink client.
+SvxLink is built to sit between a radio and EchoLink, and it has a squelch input that is
+just a file to write to. sbitx writes `O` there when the PTT goes down and `Z` when it
+comes up. There is no browser, no PTT bridge and no change to the PulseAudio/PipeWire
+defaults; SvxLink opens the two loopbacks itself.
+
+What it costs:
+
+- **Network.** SvxLink speaks the native EchoLink protocol: TCP 5200 outbound, and UDP
+  5198 and 5199 in both directions. On a home network that usually means forwarding UDP
+  5198 and 5199 to the Pi on the router, or using an EchoLink proxy. The browser needs
+  only HTTPS. Whether it works on your network without forwarding is the first thing to
+  try; it could not be tested in development.
+- **No screen for choosing a station.** You connect by node number.
+
+Install it once, and stop the service the package starts (with its stock settings it
+would open the radio's sound card):
+
+```bash
+sudo apt install svxlink-server
+```
+
+```bash
+sudo systemctl disable --now svxlink
+```
+
+Run:
+
+```bash
+echolink/start.sh --svxlink --connect 9999 --replace -f
+```
+
+The first run creates `~/.config/sbitx-echolink/station.conf` and stops. Put your
+EchoLink callsign and password in it and run the command again. Only one program can be
+logged in with a callsign at a time, so log out of the EchoLink phone app and web page.
+
+`--connect 9999` connects to the echo test server once logged in. While it runs:
+
+```bash
+echolink/svx.sh connect 9999
+```
+
+```bash
+echolink/svx.sh disconnect
+```
+
+```bash
+echolink/svx.sh status
+```
+
+Node numbers need 4 digits or more. `status` shows SvxLink's log: `EchoLink directory
+status changed to ON` is a successful login, `EchoLink QSO state changed to CONNECTED` a
+successful connection. If the login works but a connection never reaches `CONNECTED`, the
+UDP ports are not getting through: forward them, or set `PROXY_SERVER` in `station.conf`.
+
+How it behaves:
+
+- A PTT pressed while the other station is talking takes effect when they stop.
+- One transmission can last 5 minutes (`SQL_TIMEOUT` in `echolink/common.sh`).
+- Nobody can call in: incoming connections are rejected.
+- The Debian package has no voice prompts, so SvxLink says nothing itself and logs a
+  warning for each missing clip. That is harmless.
+
+The checks below apply unchanged; for checks 2 and 3 SvxLink must not be running, so use
+the browser variant with `--no-browser` for those.
+
 ## Checks on the Pi
 
 Do these once before the event. None of them was possible in development: there was no
@@ -124,6 +192,10 @@ with the waterfall moving, and with no howl or echo.
 
 ## How PTT reaches EchoLink
 
+With SvxLink: sbitx writes `O`/`Z` to SvxLink's squelch PTY (`SBITX_EL_SQL_PTY`, set by
+`start.sh --svxlink`) within 11 ms of a change and four times a second in between, so a
+restarted SvxLink picks the state up. The rest of this section is about the browser.
+
 sbitx sends `PTT 1` or `PTT 0` to UDP 127.0.0.1:47800 on every change and four times a
 second in between. `ptt_bridge.py` talks to Chromium over its remote-debugging port (9222,
 local only) and calls the page's own `startMicrophone()` and `stopMicrophone()`. No key
@@ -169,6 +241,7 @@ Logs are in `$XDG_RUNTIME_DIR/sbitx-echolink/` (`sbitx.log`, `bridge.log`, `chro
 | Symptom | Look at |
 |---|---|
 | No received audio, flat waterfall | EchoLink Web, Settings: the output device should be the default. `pactl info` should show `echolink_to_sbitx` as default sink. |
+| SvxLink: no login, or no connection | `echolink/svx.sh status`. `Directory server communications error` is the network or the login; a connection that stays `CONNECTING` and then drops is the UDP ports. |
 | EchoLink does not go to transmit | `bridge.log` has a line per PTT change and EchoLink's answer: `loggedout` and `notconnected` mean what they say, `nopage` or `no Chromium tab` means the bridge cannot reach the EchoLink page (Chromium was not started by `start.sh`, or the page is still loading), `busy` means the other station is talking. |
 | EchoLink transmits but the other side hears nothing | Check 2 above. Then EchoLink Web, Settings: the input device should be the default. `pactl info` should show `echolink_from_sbitx` as default source. |
 | Choppy audio | `pactl list short modules` should show the two `module-alsa-*` lines; other heavy programs on the Pi. |
@@ -181,8 +254,8 @@ Both run without a radio.
 sim/build.sh --deps && sim/test_echolink.py
 ```
 
-builds sbitx against stand-in hardware and checks the safety interlock and both audio
-paths (see `sim/README.md`).
+builds sbitx against stand-in hardware and checks the safety interlock, both audio paths
+and the PTT signal to SvxLink (see `sim/README.md`).
 
 ```bash
 echolink/test_ptt_bridge.py --live

@@ -5,6 +5,10 @@
 QUIET=0; [ "${1:-}" = --quiet ] && QUIET=1
 [ -d "$STATE" ] || exit 0
 
+# SvxLink: close its squelch first, so it is not left "talking" to the EchoLink station
+[ -e "$SQL_PTY" ] && [ -f "$STATE/svxlink.pid" ] && printf Z >"$SQL_PTY" 2>/dev/null
+stop_pid svxlink
+rm -f "$SVX_DIR/svxlink.conf" "$SVX_DIR/svxlink.d/ModuleEchoLink.conf"   # they hold the password
 stop_pid bridge
 stop_pid chromium
 stop_pid sbitx

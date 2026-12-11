@@ -1,24 +1,33 @@
 #!/bin/bash
-# Start sBitx in EchoLink mode, with EchoLink Web in Chromium and the PTT bridge.
+# Start sBitx in EchoLink mode, with an EchoLink client: EchoLink Web in Chromium (the
+# default, with the PTT bridge) or SvxLink.
 #
 #   echolink/start.sh [--replace] [--no-browser] [sbitx options, e.g. -f]
+#   echolink/start.sh --svxlink [--connect NODE] [--replace] [sbitx options]
 #
-#   --replace     stop an sbitx that is already running (the codec cannot be shared)
-#   --no-browser  start only sbitx and the PTT bridge (for qtel, or a browser you start)
+#   --replace       stop an sbitx that is already running (the codec cannot be shared)
+#   --no-browser    start only sbitx and the PTT bridge (for qtel, or a browser you start)
+#   --svxlink       use SvxLink instead of the browser: no Chromium, no PTT bridge
+#   --connect NODE  with --svxlink: connect to this EchoLink node once logged in
+#                   (9999 is the echo test server). Later: echolink/svx.sh connect NODE
 #
 # Everything this starts is stopped again when sbitx exits, or by echolink/stop.sh.
 # Normal operation is unaffected: start sbitx the usual way afterwards.
 set -u
 . "$(dirname "$0")/common.sh"
 
-REPLACE=0; BROWSER=1; SBITX_ARGS=()
-for a in "$@"; do
-	case $a in
+REPLACE=0; BROWSER=1; SVX=0; NODE=; SBITX_ARGS=()
+while [ $# -gt 0 ]; do
+	case $1 in
 	--replace) REPLACE=1 ;;
 	--no-browser) BROWSER=0 ;;
-	-h|--help) sed -n 2,10p "$0"; exit 0 ;;
-	*) SBITX_ARGS+=("$a") ;;
+	--svxlink) SVX=1 ;;
+	--connect) NODE=${2:-}; shift ;;
+	--connect=*) NODE=${1#--connect=} ;;
+	-h|--help) sed -n 2,15p "$0"; exit 0 ;;
+	*) SBITX_ARGS+=("$1") ;;
 	esac
+	shift
 done
 
 say() { echo "echolink: $*"; }
@@ -35,6 +44,23 @@ for card in 1 2; do
 		die "ALSA card $card is not a loopback. Load them with: sudo modprobe snd-aloop enable=1,1,1 index=1,2,3"
 done
 
+if [ "$SVX" = 1 ]; then
+	SVXLINK=$(find_svxlink) || die "svxlink not found. Install it with: sudo apt install svxlink-server
+          then stop the service the package starts: sudo systemctl disable --now svxlink"
+	if pgrep -x svxlink >/dev/null && ! kill -0 "$(cat "$STATE/svxlink.pid" 2>/dev/null)" 2>/dev/null; then
+		die "another svxlink is running (the packaged service?). Stop it with: sudo systemctl disable --now svxlink"
+	fi
+	if [ ! -f "$STATION" ]; then
+		write_station_template
+		die "created $STATION: put your EchoLink callsign and password in it, then run this again"
+	fi
+	[ -n "$(station_get CALLSIGN)" ] && [ -n "$(station_get PASSWORD)" ] ||
+		die "CALLSIGN and PASSWORD are not both set in $STATION"
+	case $NODE in *[!0-9]*) die "--connect takes a node number, got '$NODE'" ;; esac
+elif [ -n "$NODE" ]; then
+	die "--connect only works with --svxlink (in the browser, connect on EchoLink's own page)"
+fi
+
 if pgrep -x sbitx >/dev/null; then
 	[ "$REPLACE" = 1 ] || die "sbitx is already running. Close it, or run this with --replace."
 	say "stopping the running sbitx"
@@ -50,6 +76,8 @@ trap 'exit 0' INT TERM
 # ---- sbitx first: it opens its ends of the loopbacks and so fixes their format
 # (48 kHz, 32-bit, stereo); the other ends then have to match it.
 say "starting sbitx --echolink ${SBITX_ARGS[*]:-}"
+# (SBITX_EL_SQL_PTY: with SvxLink, sbitx reports the PTT straight to its squelch input)
+[ "$SVX" = 1 ] && export SBITX_EL_SQL_PTY=$SQL_PTY
 (cd "$SBITX_DIR" && exec ./sbitx --echolink "${SBITX_ARGS[@]}") >"$STATE/sbitx.log" 2>&1 &
 SBITX_PID=$!
 echo "$SBITX_PID" >"$STATE/sbitx.pid"
@@ -62,6 +90,36 @@ grep -q 'state: RUNNING' /proc/asound/card2/pcm1c/sub0/status 2>/dev/null ||
 	say "warning: sbitx does not seem to be reading the loopback (hw:2,1); carrying on"
 grep -q 'EchoLink mode: RF transmit is disabled' "$STATE/sbitx.log" ||
 	die "sbitx did not report EchoLink mode, see $STATE/sbitx.log"
+
+# ---- SvxLink: reads the mic from one loopback, plays EchoLink audio into the other
+if [ "$SVX" = 1 ]; then
+	write_svxlink_conf
+	: >"$SVX_LOG"
+	"$SVXLINK" --config="$SVX_DIR/svxlink.conf" >"$SVX_LOG" 2>&1 &
+	SVX_PID=$!
+	echo "$SVX_PID" >"$STATE/svxlink.pid"
+	say "starting SvxLink as $(station_get CALLSIGN) (log: $SVX_LOG)"
+	for _ in $(seq 60); do
+		kill -0 "$SVX_PID" 2>/dev/null || { tail -5 "$SVX_LOG" >&2; die "SvxLink exited during startup, see $SVX_LOG"; }
+		[ -e "$SQL_PTY" ] && [ -e "$DTMF_PTY" ] && grep -q 'EchoLink directory status changed to ON' "$SVX_LOG" && break
+		sleep 0.5
+	done
+	if grep -q 'EchoLink directory status changed to ON' "$SVX_LOG"; then
+		say "logged in to EchoLink"
+		if [ -n "$NODE" ]; then
+			say "connecting to node $NODE"
+			svx_connect "$NODE"
+		else
+			say "connect to a station with: echolink/svx.sh connect NODE   (9999 = echo test)"
+		fi
+	else
+		say "WARNING: no EchoLink login after 30 s (wrong callsign or password, or no network)."
+		say "         SvxLink keeps trying. See: echolink/svx.sh status"
+	fi
+	say "running. Close sbitx (or run echolink/stop.sh) to end."
+	wait "$SBITX_PID"
+	exit 0
+fi
 
 # ---- the PTT bridge
 # (ECHOLINK_PTT_DOWN / ECHOLINK_PTT_UP: shell commands to run instead of driving EchoLink

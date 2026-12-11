@@ -13,6 +13,7 @@
  */
 #include <arpa/inet.h>
 #include <complex.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <fftw3.h>
 #include <math.h>
@@ -81,6 +82,13 @@ static int mute_blocks = 0;
 static int heartbeat = 0;
 static int ptt_socket = -1;
 
+/* Optional second way of reporting the PTT: SvxLink's "PTY squelch" (SQL_DET=PTY in
+   svxlink.conf), which takes the character O for open and Z for closed. Touched only by
+   the audio thread. */
+static const char *sql_pty_path = NULL;
+static int sql_pty_fd = -1;
+static int sql_pty_sent = -1;
+
 static double mic_block[BLOCK];      /* latest mic block, -1..1 after gain */
 static double decim_coeff[DECIM_TAPS];
 static double decim_state[DECIM_TAPS];
@@ -120,6 +128,29 @@ static void send_ptt(void)
 	const char *msg = el_tx ? "PTT 1\n" : "PTT 0\n";
 	/* localhost UDP: never blocks; nobody listening is not an error */
 	(void)!send(ptt_socket, msg, 6, MSG_DONTWAIT);
+}
+
+/* Tell SvxLink the PTT state: on every change, and again at each heartbeat so that a
+   SvxLink started (or restarted) after us picks it up. Never blocks. */
+static void send_sql_pty(int force)
+{
+	if (!sql_pty_path)
+		return;
+	int tx = el_tx;
+	if (!force && tx == sql_pty_sent)
+		return;
+	if (sql_pty_fd < 0)
+		sql_pty_fd = open(sql_pty_path, O_WRONLY | O_NONBLOCK | O_NOCTTY);
+	if (sql_pty_fd < 0)
+		return; /* SvxLink is not running yet */
+	if (write(sql_pty_fd, tx ? "O" : "Z", 1) == 1) {
+		sql_pty_sent = tx;
+	} else if (errno != EAGAIN) {
+		/* SvxLink went away: its PTY is gone, look for the new one next time */
+		close(sql_pty_fd);
+		sql_pty_fd = -1;
+		sql_pty_sent = -1;
+	}
 }
 
 void echolink_init(void)
@@ -179,7 +210,12 @@ void echolink_init(void)
 			ptt_socket = -1;
 		}
 	}
+	p = getenv("SBITX_EL_SQL_PTY");
+	if (p && *p)
+		sql_pty_path = strdup(p);
 	printf("EchoLink mode: RF transmit is disabled. PTT state goes to udp 127.0.0.1:%d\n", port);
+	if (sql_pty_path)
+		printf("EchoLink mode: PTT state also goes to the SvxLink squelch PTY %s\n", sql_pty_path);
 	fflush(stdout);
 }
 
@@ -260,6 +296,9 @@ void echolink_inject(int32_t *input_rx, const int32_t *input_mic, int n_samples)
 	if (++heartbeat >= EL_HEARTBEAT_BLOCKS) {
 		heartbeat = 0;
 		send_ptt();
+		send_sql_pty(1);
+	} else {
+		send_sql_pty(0); /* a PTT change reaches SvxLink within one block (11 ms) */
 	}
 
 	/* the mic, with the hum and DC taken off, lifted to a sensible level */

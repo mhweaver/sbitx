@@ -16,13 +16,18 @@ What it proves, using the stand-in hardware in sim/:
      "sbitx -> app" loopback at 700 Hz, and the speaker is silent.
   4. The synthetic IF is a clean upper-sideband signal: switching the receiver to LSB
      makes the tone drop by more than 50 dB.
+  5. The PTT is reported on the SvxLink squelch PTY ($SBITX_EL_SQL_PTY): O while the PTT
+     is down, Z while it is up, repeated as a heartbeat, and again after the PTY has gone
+     away and come back (SvxLink restarted).
 """
 import os
 import shutil
 import socket
 import subprocess
 import sys
+import threading
 import time
+import tty
 
 import numpy as np
 
@@ -32,9 +37,48 @@ WORK = os.path.join(RUN, "test")
 GPIO = os.path.join(WORK, "gpio")
 SPEAKER = os.path.join(WORK, "speaker.raw")      # S32 stereo 96 kHz: L speaker, R transmitter feed
 LOOP_OUT = os.path.join(WORK, "loop_out.raw")    # S32 stereo 48 kHz: what EchoLink would record
+SQL_LINK = os.path.join(WORK, "sql")             # where sbitx is told SvxLink's squelch PTY is
 TX_LINE, EXT_PTT = 4, 26
+sql = None
 
 results = []
+
+
+class SquelchPty:
+    """Stands in for SvxLink's squelch PTY (SQL_DET=PTY): collects what sbitx writes."""
+
+    def __init__(self, link):
+        # the slave end stays open here: with no writer at all, reading the master fails
+        self.master, self.slave = os.openpty()
+        slave = self.slave
+        tty.setraw(slave)
+        self.data = bytearray()
+        if os.path.lexists(link):
+            os.remove(link)
+        os.symlink(os.ttyname(slave), link)
+        threading.Thread(target=self._read, daemon=True).start()
+
+    def _read(self):
+        try:
+            while True:
+                b = os.read(self.master, 256)
+                if not b:
+                    return
+                self.data += b
+        except OSError:
+            return
+
+    def close(self):
+        os.close(self.master)
+        os.close(self.slave)
+
+    def since(self, mark):
+        return bytes(self.data[mark:])
+
+
+def presses(stream):
+    """Number of Z->O changes in what sbitx wrote."""
+    return sum(1 for a, b in zip(b"Z" + stream, stream) if a == ord("Z") and b == ord("O"))
 
 
 def check(name, ok, detail=""):
@@ -53,7 +97,9 @@ def start(echolink=True):
     tone(os.path.join(WORK, "loop_in.raw"), 1000, 48000, 0.25)
     # the hand mic peaks at a few percent of the codec's range
     tone(os.path.join(WORK, "mic.raw"), 700, 96000, 0.06)
-    env = dict(os.environ, SBITX_SIM_RUN=RUN, SBITX_SIM_GPIO=GPIO, SBITX_SIM_SPEAKER=SPEAKER,
+    global sql
+    sql = SquelchPty(SQL_LINK) if echolink else None
+    env = dict(os.environ, SBITX_SIM_RUN=RUN, SBITX_EL_SQL_PTY=SQL_LINK, SBITX_SIM_GPIO=GPIO, SBITX_SIM_SPEAKER=SPEAKER,
                SBITX_SIM_LOOP_OUT=LOOP_OUT, SBITX_SIM_MIC=os.path.join(WORK, "mic.raw"),
                SBITX_SIM_LOOP_IN=os.path.join(WORK, "loop_in.raw"),
                SBITX_SIM_ARGS="--echolink" if echolink else "")
@@ -121,14 +167,19 @@ def log_count(text):
 
 
 def run_echolink():
+    global sql
     start(echolink=True)
     try:
         check("app started in EchoLink mode", log_count("EchoLink mode: RF transmit is disabled") == 1)
 
         # ---- receive
         s0, l0 = size(SPEAKER), size(LOOP_OUT)
+        mark = len(sql.data)
         time.sleep(3)
         s1, l1 = size(SPEAKER), size(LOOP_OUT)
+        idle = sql.since(mark)
+        check("squelch PTY: Z is repeated while listening", len(idle) >= 8 and set(idle) == {ord("Z")},
+              f"{len(idle)} bytes in 3 s: {idle[:12].decode(errors='replace')}")
         spk = window(SPEAKER, s0, s1, 2)
         out = window(LOOP_OUT, l0, l1, 2)
         f = peak_hz(spk[:, 0], 96000)
@@ -167,6 +218,7 @@ def run_echolink():
 
         # ---- every other way of keying the radio
         before = log_count("EchoLink TX")
+        mark = len(sql.data)
         for _ in range(20):
             ptt(True)
             time.sleep(0.2)
@@ -174,6 +226,10 @@ def run_echolink():
             time.sleep(0.2)
         check("20 short PTT presses each start one EchoLink transmission",
               log_count("EchoLink TX") - before == 20, f"{log_count('EchoLink TX') - before} starts")
+        stream = sql.since(mark)
+        check("squelch PTY: 20 presses give 20 O/Z pairs, ending closed",
+              presses(stream) == 20 and stream.endswith(b"Z") and set(stream) <= set(b"OZ"),
+              f"{presses(stream)} openings in {len(stream)} bytes")
 
         # a 10 ms glitch on the PTT line must not key anything
         before = log_count("EchoLink TX")
@@ -182,6 +238,21 @@ def run_echolink():
         ptt(False)
         time.sleep(0.5)
         check("a 10 ms PTT glitch is ignored (debounce)", log_count("EchoLink TX") == before)
+
+        # SvxLink restarted: its PTY disappears and a new one appears under the same name
+        sql.close()
+        time.sleep(0.6)
+        sql = SquelchPty(SQL_LINK)
+        time.sleep(1.0)
+        again = sql.since(0)
+        ptt(True)
+        time.sleep(0.5)
+        held = sql.since(len(again))
+        ptt(False)
+        time.sleep(0.5)
+        check("squelch PTY: state is sent again after the PTY was replaced",
+              len(again) >= 1 and set(again) == {ord("Z")} and held.startswith(b"O") and sql.since(0).endswith(b"Z"),
+              f"after reopen: {again[:6].decode(errors='replace')}, PTT down: {held[:4].decode(errors='replace')}")
 
         before = log_count("EchoLink TX")
         send(4532, ["T 1"], pause=1.0)

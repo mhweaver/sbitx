@@ -34,3 +34,149 @@ stop_pid() {
 	for _ in $(seq 30); do kill -0 "$pid" 2>/dev/null || return 0; sleep 0.1; done
 	kill -9 "$pid" 2>/dev/null || true
 }
+
+# ---- SvxLink as the EchoLink client (start.sh --svxlink) ---------------------------
+# Callsign and password live outside the repository, in $STATION.
+STATION=${ECHOLINK_STATION_FILE:-$HOME/.config/sbitx-echolink/station.conf}
+SVX_DIR=$STATE/svxlink
+SQL_PTY=$SVX_DIR/sql      # sbitx writes O (PTT down) and Z (PTT up) here
+DTMF_PTY=$SVX_DIR/dtmf    # commands to SvxLink, as if keyed on a DTMF pad
+SVX_LOG=$STATE/svxlink.log
+SVX_RX_DEV=${ECHOLINK_SVX_RX_DEV:-alsa:plug$FROM_SBITX_HW}   # the mic, from sbitx
+SVX_TX_DEV=${ECHOLINK_SVX_TX_DEV:-alsa:plug$TO_SBITX_HW}     # received audio, to sbitx
+SVX_MODULES=${ECHOLINK_SVX_MODULES-ModuleEchoLink}
+SVX_EVENTS=${ECHOLINK_SVX_EVENTS:-/usr/share/svxlink/events.tcl}
+
+find_svxlink() { command -v "${SVXLINK:-svxlink}" 2>/dev/null; }
+
+# value of KEY in the station file: everything after "KEY=", so a password may contain
+# any character. No quotes, no comment on the same line.
+station_get() { [ -r "$STATION" ] && sed -n "s/^$1=//p" "$STATION" | tail -1 | sed 's/[[:space:]]*$//'; }
+
+write_station_template() {
+	mkdir -p "$(dirname "$STATION")"
+	(umask 077; cat >"$STATION" <<'EOT'
+# EchoLink login used by SvxLink (echolink/start.sh --svxlink). Keep this file private.
+# Write each value straight after the "=", without quotes.
+# The callsign must be validated with EchoLink. Only one program can be logged in with
+# it at a time: log out of the EchoLink phone app and web page while this runs.
+CALLSIGN=
+PASSWORD=
+# Your first name, and a line that others see in the station list
+SYSOPNAME=
+LOCATION=Santa on the Air
+# Only if this network cannot pass UDP ports 5198 and 5199 to the Pi: an EchoLink proxy
+# (see echolink/README.md). Public proxies use the password PUBLIC.
+#PROXY_SERVER=
+#PROXY_PORT=8100
+#PROXY_PASSWORD=PUBLIC
+EOT
+	)
+}
+
+# Write SvxLink's configuration into $SVX_DIR from the station file. It is written
+# afresh at every start and removed by stop.sh, because it holds the password.
+write_svxlink_conf() {
+	local call pass name loc proxy
+	call=$(station_get CALLSIGN); pass=$(station_get PASSWORD)
+	name=$(station_get SYSOPNAME); loc=$(station_get LOCATION)
+	proxy=$(station_get PROXY_SERVER)
+	mkdir -p "$SVX_DIR/svxlink.d"
+	chmod 700 "$SVX_DIR"
+	(umask 077
+	cat >"$SVX_DIR/svxlink.conf" <<EOT
+# Written by echolink/start.sh. Do not edit: change echolink/common.sh or $STATION.
+[GLOBAL]
+LOGICS=SimplexLogic
+CFG_DIR=svxlink.d
+TIMESTAMP_FORMAT="%H:%M:%S"
+CARD_SAMPLE_RATE=48000
+
+[SimplexLogic]
+TYPE=Simplex
+RX=Rx1
+TX=Tx1
+${SVX_MODULES:+MODULES=$SVX_MODULES}
+CALLSIGN=${call:-NOCALL}
+EVENT_HANDLER=$SVX_EVENTS
+DEFAULT_LANG=en_US
+# no roger beep, no periodic identification: sbitx is the only listener
+RGR_SOUND_DELAY=-1
+SHORT_IDENT_INTERVAL=0
+LONG_IDENT_INTERVAL=0
+# half duplex: the mic is ignored while the other station is heard
+MUTE_RX_ON_TX=1
+DTMF_CTRL_PTY=$DTMF_PTY
+
+# "Receiver" = the hand mic, as sbitx plays it into the loopback. The squelch is the PTT.
+[Rx1]
+TYPE=Local
+AUDIO_DEV=$SVX_RX_DEV
+AUDIO_CHANNEL=0
+SQL_DET=PTY
+PTY_PATH=$SQL_PTY
+SQL_START_DELAY=0
+SQL_DELAY=0
+SQL_HANGTIME=0
+# longest single transmission, seconds (also the limit if sbitx dies with the PTT down)
+SQL_TIMEOUT=300
+DEEMPHASIS=0
+PEAK_METER=1
+DTMF_DEC_TYPE=INTERNAL
+DTMF_MUTING=0
+DTMF_HANGTIME=40
+
+# "Transmitter" = audio from the EchoLink station, played into the loopback that sbitx
+# receives. There is no PTT line: sbitx never transmits.
+[Tx1]
+TYPE=Local
+AUDIO_DEV=$SVX_TX_DEV
+AUDIO_CHANNEL=0
+PTT_TYPE=NONE
+TIMEOUT=600
+TX_DELAY=0
+PREEMPHASIS=0
+EOT
+	cat >"$SVX_DIR/svxlink.d/ModuleEchoLink.conf" <<EOT
+[ModuleEchoLink]
+NAME=EchoLink
+ID=2
+SERVERS=${ECHOLINK_SERVERS:-servers.echolink.org}
+CALLSIGN=$call
+PASSWORD=$pass
+SYSOPNAME=$name
+LOCATION=$loc
+# one conversation at a time, and nobody can call in
+MAX_QSOS=1
+MAX_CONNECTIONS=2
+REJECT_INCOMING=^.*\$
+LINK_IDLE_TIMEOUT=0
+DESCRIPTION="sBitx in EchoLink mode (no RF)\n"
+${proxy:+PROXY_SERVER=$proxy}
+${proxy:+PROXY_PORT=$(station_get PROXY_PORT)}
+${proxy:+PROXY_PASSWORD=$(station_get PROXY_PASSWORD)}
+EOT
+	)
+}
+
+# send DTMF digits to SvxLink ("9999#")
+svx_cmd() {
+	[ -e "$DTMF_PTY" ] || { echo "echolink: SvxLink is not running (no $DTMF_PTY)" >&2; return 1; }
+	printf '%s' "$1" >"$DTMF_PTY"
+}
+
+# is the EchoLink module the active one? (SvxLink logs each change)
+svx_module_active() {
+	grep -E 'ctivating module EchoLink' "$SVX_LOG" 2>/dev/null | tail -1 | grep -q ': Activating'
+}
+
+svx_connect() {
+	local node=$1
+	case $node in ''|*[!0-9]*) echo "echolink: node number expected, got '$node'" >&2; return 1 ;; esac
+	[ ${#node} -ge 4 ] || { echo "echolink: SvxLink takes node numbers of 4 digits or more" >&2; return 1; }
+	if ! svx_module_active; then
+		svx_cmd '2#' || return 1
+		sleep 1.5
+	fi
+	svx_cmd "$node#"
+}
