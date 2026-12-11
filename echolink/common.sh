@@ -66,7 +66,8 @@ PASSWORD=
 SYSOPNAME=
 LOCATION=Santa on the Air
 # Only if this network cannot pass UDP ports 5198 and 5199 to the Pi: an EchoLink proxy
-# (see echolink/README.md). Public proxies use the password PUBLIC.
+# (see echolink/README.md). PROXY_SERVER=auto picks a free public one at every start
+# (echolink/svx.sh proxy auto sets that). Public proxies use the password PUBLIC.
 #PROXY_SERVER=
 #PROXY_PORT=8100
 #PROXY_PASSWORD=PUBLIC
@@ -74,13 +75,26 @@ EOT
 	)
 }
 
+# Which EchoLink proxy to use, if any, into SVX_PROXY_HOST/_PORT/_PASS. With
+# PROXY_SERVER=auto a free public proxy is chosen from EchoLink's list now: a public proxy
+# serves one station at a time, so the one that was free yesterday may not be today.
+resolve_proxy() {
+	local pick
+	SVX_PROXY_HOST=$(station_get PROXY_SERVER)
+	SVX_PROXY_PORT=$(station_get PROXY_PORT); SVX_PROXY_PORT=${SVX_PROXY_PORT:-8100}
+	SVX_PROXY_PASS=$(station_get PROXY_PASSWORD); SVX_PROXY_PASS=${SVX_PROXY_PASS:-PUBLIC}
+	[ "$SVX_PROXY_HOST" = auto ] || return 0
+	echo "echolink: looking for a free public EchoLink proxy ..."
+	pick=$("$EL_DIR/proxypick.py") || return 1
+	SVX_PROXY_HOST=${pick% *}; SVX_PROXY_PORT=${pick#* }; SVX_PROXY_PASS=PUBLIC
+}
+
 # Write SvxLink's configuration into $SVX_DIR from the station file. It is written
 # afresh at every start and removed by stop.sh, because it holds the password.
 write_svxlink_conf() {
-	local call pass name loc proxy
+	local call pass name loc proxy=${SVX_PROXY_HOST:-}
 	call=$(station_get CALLSIGN); pass=$(station_get PASSWORD)
 	name=$(station_get SYSOPNAME); loc=$(station_get LOCATION)
-	proxy=$(station_get PROXY_SERVER)
 	mkdir -p "$SVX_DIR/svxlink.d"
 	chmod 700 "$SVX_DIR"
 	(umask 077
@@ -169,8 +183,8 @@ ${SVX_AUTOCON:+# connection is lost or does not come up}
 ${SVX_AUTOCON:+AUTOCON_ECHOLINK_ID=$SVX_AUTOCON}
 ${SVX_AUTOCON:+AUTOCON_TIME=30}
 ${proxy:+PROXY_SERVER=$proxy}
-${proxy:+PROXY_PORT=$(station_get PROXY_PORT)}
-${proxy:+PROXY_PASSWORD=$(station_get PROXY_PASSWORD)}
+${proxy:+PROXY_PORT=$SVX_PROXY_PORT}
+${proxy:+PROXY_PASSWORD=$SVX_PROXY_PASS}
 EOT
 	)
 }
@@ -195,7 +209,7 @@ svx_cmd() {
 }
 
 # Print SvxLink's login and connection events as they happen (runs until stopped)
-SVX_WATCH_RE='QSO state changed|directory status changed|Trying autoconnect|\*\*\* ERROR'
+SVX_WATCH_RE='QSO state changed|directory status changed|Trying autoconnect|EchoLink proxy|\*\*\* ERROR'
 svx_watch() {
 	local seen=0 n
 	while sleep 2; do
@@ -219,8 +233,9 @@ echolink: SvxLink asked the station to connect and got no answer. Usual reasons:
        echolink/svx.sh connect $1
   2. The same callsign is logged in somewhere else (EchoLink phone app, EchoLink Web in
      a browser). Log out there.
-  3. The router does not pass the replies. Forward UDP ports 5198 and 5199 to this Pi,
-     or set PROXY_SERVER in $STATION,
+  3. The network does not pass the replies (echolink/svx.sh net shows whether any arrive).
+     Forward UDP ports 5198 and 5199 to this Pi on the router, or go through an EchoLink
+     proxy (echolink/svx.sh proxy auto, then start again),
      or use the browser client (echolink/start.sh without --svxlink).
 EOT
 }

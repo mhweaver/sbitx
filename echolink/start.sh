@@ -61,6 +61,8 @@ if [ "$SVX" = 1 ]; then
 		fi
 		[ -n "$(station_get CALLSIGN)" ] && [ -n "$(station_get PASSWORD)" ] ||
 			die "CALLSIGN and PASSWORD are not both set in $STATION"
+		resolve_proxy || die "no EchoLink proxy found. Try again, or put one from echolink.org/proxylist.jsp in $STATION as PROXY_SERVER"
+		[ -n "$SVX_PROXY_HOST" ] && say "EchoLink goes through the proxy $SVX_PROXY_HOST port $SVX_PROXY_PORT"
 	fi
 	case $NODE in *[!0-9]*) die "--connect takes a node number, got '$NODE'" ;; esac
 elif [ -n "$NODE" ]; then
@@ -131,12 +133,14 @@ if [ "$SVX" = 1 ]; then
 		say "logged in to EchoLink"
 	else
 		say "WARNING: no EchoLink login after 30 s (wrong callsign or password, or no network)."
+		[ -n "${SVX_PROXY_HOST:-}" ] && say "         Or the proxy refused: it may have been taken since. Starting again picks another."
 		say "         SvxLink keeps trying."
 	fi
 	if [ -n "$NODE" ]; then
 		say "SvxLink will connect to node $NODE by itself and keep trying every 30 s."
 		say "CONNECTED below means it worked. If it only ever shows CONNECTING and"
-		say "DISCONNECTED, no answer is coming back: see the SvxLink section of echolink/README.md"
+		say "DISCONNECTED, no answer is coming back: run echolink/svx.sh net, and see the"
+		say "SvxLink section of echolink/README.md"
 	else
 		say "connect to a station with: echolink/svx.sh connect NODE   (9999 = echo test)"
 	fi

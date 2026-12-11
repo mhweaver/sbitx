@@ -57,7 +57,8 @@ def classify(address):
 
 def watch(seconds, include_lo=False):
     try:
-        s = socket.socket(socket.AF_PACKET, socket.SOCK_DGRAM, socket.ntohs(0x0800))
+        # ETH_P_ALL: a socket asking for IPv4 only is not shown the packets we send
+        s = socket.socket(socket.AF_PACKET, socket.SOCK_DGRAM, socket.ntohs(0x0003))
     except PermissionError:
         sys.exit("netcheck: needs root (run it with sudo)")
     s.settimeout(1.0)
@@ -69,8 +70,10 @@ def watch(seconds, include_lo=False):
             data, addr = s.recvfrom(65535)
         except socket.timeout:
             continue
-        if addr[0] == "lo" and not include_lo:
+        if addr[1] != 0x0800 or (addr[0] == "lo" and not include_lo):
             continue
+        if addr[0] == "lo" and addr[2] == PACKET_OUTGOING:
+            continue  # loopback shows every packet twice
         if len(data) < 28 or data[0] >> 4 != 4 or data[9] != 17:
             continue  # not IPv4 UDP
         if struct.unpack("!H", data[6:8])[0] & 0x1FFF:

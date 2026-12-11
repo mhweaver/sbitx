@@ -165,18 +165,29 @@ means the router is not the last obstacle (a provider that shares one public add
 between customers, or a second router), and forwarding cannot fix that.
 
 The way round a network that cannot be changed is an EchoLink proxy, which needs only an
-ordinary outgoing connection. Pick one marked `Ready` on EchoLink's public proxy list
-(echolink.org/proxylist.jsp) and put it in `~/.config/sbitx-echolink/station.conf`:
+ordinary outgoing connection (TCP port 8100). EchoLink publishes a list of public ones
+(echolink.org/proxylist.jsp). To use one:
 
 ```
-PROXY_SERVER=the host address from the list
+echolink/svx.sh proxy auto
+echolink/start.sh --svxlink --connect 9999 --replace
+```
+
+`proxy auto` writes `PROXY_SERVER=auto` into `~/.config/sbitx-echolink/station.conf`. At
+every start, `start.sh` then reads the list, tries a few of the proxies marked `Ready` and
+uses the one that answers quickest. A public proxy serves one station at a time and is
+meant for short sessions, which is why it is chosen afresh each time; if the login fails,
+somebody else probably took the proxy in the meantime, and starting again picks another.
+`echolink/svx.sh proxy off` goes back to a direct connection. To use a particular proxy
+(your own, or a friend's), put it in the station file instead:
+
+```
+PROXY_SERVER=host address
 PROXY_PORT=8100
 PROXY_PASSWORD=PUBLIC
 ```
 
-A public proxy serves one station at a time and is meant for short sessions, so choose it
-shortly before you need it. The other way round is the browser client (`start.sh` without
-`--svxlink`).
+The other way round is the browser client (`start.sh` without `--svxlink`).
 
 If you hear nothing, split the problem with the local echo test. It uses no EchoLink
 login and no network: SvxLink records while the PTT is down and plays it back on release.
