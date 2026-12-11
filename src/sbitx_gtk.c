@@ -41,6 +41,7 @@ The initial sync between the gui values, the core radio values, settings, et al 
 #include "sdr.h"
 #include "sound.h"
 #include "sdr_ui.h"
+#include "echolink.h"
 #include "ini.h"
 #include "hamlib.h"
 #include "remote.h"
@@ -2635,6 +2636,11 @@ void save_user_settings(int forced)
 {
 	static int last_save_at = 0;
 	char file_path[PATH_MAX];
+
+	// EchoLink mode changes frequency, mode and filter for the session only:
+	// the radio's own settings stay as they were
+	if (echolink_mode)
+		return;
 
 	// attempt to save settings only if it has been 30 seconds since the
 	// last time the settings were saved
@@ -9090,7 +9096,8 @@ void tx_on(int trigger)
 	}
 
 	tx_start_time = millis();
-	sound_reset(1);
+	if (!echolink_mode)
+		sound_reset(1);
 }
 
 gboolean check_plugin_controls(gpointer data)
@@ -10902,9 +10909,14 @@ gboolean ui_tick(gpointer gook)
 	// straight key in CW
 	if (f && (!strcmp(f->value, "2TONE") || !strcmp(f->value, "LSB") || !strcmp(f->value, "AM") || !strcmp(f->value, "USB") || !strcmp(f->value, "FM")))
 	{
-		if (digitalRead(PTT) == LOW && in_tx == 0)
+		int ptt_down = (digitalRead(PTT) == LOW);
+		// EchoLink mode: a bouncing contact would start and stop the EchoLink
+		// transmission, so wait for the switch to settle
+		if (echolink_mode)
+			ptt_down = echolink_debounce_ptt(ptt_down, millis());
+		if (ptt_down && in_tx == 0)
 			tx_on(TX_PTT);
-		else if (digitalRead(PTT) == HIGH && in_tx == TX_PTT)
+		else if (!ptt_down && in_tx == TX_PTT)
 			tx_off();
 	}
 
@@ -12818,6 +12830,8 @@ int main(int argc, char *argv[])
 				"  -h, --help           Show this help message and exit\n"
 				"  -f, --fullscreen     Launch the UI in fullscreen mode\n"
 				"  -t, --theme <name>   Load ~/sbitx/data/<name>_style.tpl at startup\n"
+				"      --echolink       EchoLink mode: audio to and from an EchoLink client\n"
+				"                       over the loopback cards, RF transmit disabled\n"
 				"\n"
 				"Examples:\n"
 				"  sbitx -f\n"
@@ -12827,6 +12841,11 @@ int main(int argc, char *argv[])
 			return 0;
 		}
 	}
+
+	// --echolink has to be known before setup(): it disables RF transmit
+	for (int i = 1; i < argc; i++)
+		if (strcmp(argv[i], "--echolink") == 0)
+			echolink_mode = 1;
 
 	puts(VER_STR);
 	active_layout = main_controls;
@@ -13060,6 +13079,21 @@ int main(int argc, char *argv[])
 
 	// This does appear to work although it doesn't spit anything out in console on init....
 	set_bfo_offset(atoi(get_field("#bfo_manual_offset")->value), atol(get_field("r1:freq")->value));
+
+	if (echolink_mode)
+	{
+		// A voice "channel" for the session. None of this is saved.
+		set_field("#split", "OFF");
+		set_field("#rit", "OFF");
+		cmd_exec("freq 12250000");
+		cmd_exec("mode USB");
+		set_field("r1:low", "200");
+		set_field("r1:high", "3400");
+		set_field("r1:agc", "SLOW");
+		set_field("#tx_panafall", "ON"); // keep the waterfall running while talking
+		write_console(STYLE_LOG, "\nEchoLink mode: RF transmit is disabled.\n"
+			"PTT sends the mic to EchoLink.\n");
+	}
 
 	// Set up a timer to check the EQ and DSP control every 500 ms
 	g_timeout_add(500, check_plugin_controls, NULL);

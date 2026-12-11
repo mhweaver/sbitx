@@ -9,6 +9,7 @@
 #include "sound.h"
 #include "wiringPi.h"
 #include "sdr.h"
+#include "echolink.h"
 
 // Set the DEBUG define to 1 to compile in the debugging messages.
 // Set the DEBUG define to 2 to compile in detailed error reporting debugging messages.
@@ -1180,7 +1181,9 @@ int sound_loop(){
 #endif
 		int ret_card = pcmreturn;
 
-		if (use_virtual_cable)
+		// EchoLink mode reads the loopback queue itself (echolink_inject), and the
+		// codec must keep supplying the mic, so the virtual cable is never used
+		if (use_virtual_cable && !echolink_mode)
 		{
 			//printf(" we have %d in qloop, writing now\n", q_length(&qloop));
 			// if don't we have enough to last two iterations loop back...
@@ -1222,7 +1225,7 @@ int sound_loop(){
 		// (loopback) mode.  In DIGI/PSK/RTTY modes use_virtual_cable=1 and
 		// input_q[] is already sourced from the fldigi loopback queue -- the
 		// USB mic must not overwrite it or those modes will stop working.
-		if (usb_audio_cap_handle && !use_virtual_cable) {
+		if (usb_audio_cap_handle && (!use_virtual_cable || echolink_mode)) {
 			static int32_t hcap_buf[2048]; // stereo 48kHz frame buffer
 			int hframes = ret_card / 2;    // half the SDR frame count
 			if (hframes > 1024) hframes = 1024;
@@ -1391,6 +1394,14 @@ int sound_loop(){
 	i = 0;
 	j = 0;
 	
+	// EchoLink mode: the app must never hear the receiver (that would echo its own
+	// audio back to it). It gets the mic while the PTT is down and silence otherwise.
+	if (echolink_mode)
+	{
+		echolink_loopback_out(line_out, (ret_card + 1) / 2);
+		i = ret_card;
+	}
+
 	while (i < ret_card){
 		//line_out[jj++] = output_i[ii] / LOOPBACK_LEVEL_DIVISOR;  // Left Channel. Reduce audio level to FLDIGI a bit
 		//line_out[jj++] = output_i[ii] / LOOPBACK_LEVEL_DIVISOR;  // Right Channel. Note: FLDIGI does not use the this channel.
@@ -1627,7 +1638,8 @@ void *loopback_thread_function(void *ptr){
 }
 
 int sound_thread_start(char *device){
-	q_init(&qloop, 10240);
+	// EchoLink mode buffers the incoming audio against clock drift: 250 ms
+	q_init(&qloop, echolink_mode ? 24000 : 10240);
  	qloop.stall = 1;
 
 	pthread_create( &sound_thread, NULL, sound_thread_function, (void*)device);

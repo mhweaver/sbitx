@@ -27,6 +27,7 @@
 #include "hpsdr_p1.h"  // demonstrates using I and Q for other uses
 #include "squelch.h"   // FM squelch gate
 #include "panadapter_fft.h"
+#include "echolink.h"  // --echolink: audio to/from EchoLink, no RF transmit
 
 // ---------------------------------------------------------------------------
 // CTCSS (sub-audible tone) for FM mode
@@ -1009,6 +1010,7 @@ double agc2(struct rx *r) {
       gain = AGC_TARGET_OUTPUT / block_peak;
     if (gain > AGC_MAXIMUM_GAIN) gain = AGC_MAXIMUM_GAIN;
     if (gain < AGC_MINIMUM_GAIN) gain = AGC_MINIMUM_GAIN;
+    if (echolink_mode && gain > echolink_agc_max_gain) gain = echolink_agc_max_gain;
     for (i = 0; i < n_samples; i++) {
       __real__(r->fft_time[i + n_samples]) *= gain;
       __imag__(r->fft_time[i + n_samples]) *= gain;
@@ -1067,6 +1069,10 @@ double agc2(struct rx *r) {
     target_gain = AGC_MAXIMUM_GAIN;
   if (target_gain < AGC_MINIMUM_GAIN)
     target_gain = AGC_MINIMUM_GAIN;
+  // EchoLink mode: don't let the AGC wind the synthetic band noise all the way
+  // up between overs; it should stay a quiet hiss behind the voice
+  if (echolink_mode && target_gain > echolink_agc_max_gain)
+    target_gain = echolink_agc_max_gain;
 
   // Manage hang time
   // When the target gain drops (signal got louder), reset the hang counter.
@@ -2236,7 +2242,12 @@ static void fir_lpf_iq(const double *in_i, const double *in_q,
 // called when a block of samples from the mic or rx IF is ready
 void sound_process(int32_t *input_rx, int32_t *input_mic, int32_t *output_speaker,
                    int32_t *output_tx, int n_samples) {
-    if (in_tx) {
+    // EchoLink mode: the "band" is audio from the EchoLink client (or the mic
+    // while talking), turned into a synthetic IF in place of the codec's
+    if (echolink_mode)
+        echolink_inject(input_rx, input_mic, n_samples);
+
+    if (in_tx && !echolink_mode) {
         // tx_process continues to operate on real samples for now
         tx_process(input_rx, input_mic, output_speaker, output_tx, n_samples);
 
@@ -2279,6 +2290,10 @@ void sound_process(int32_t *input_rx, int32_t *input_mic, int32_t *output_speake
     // experimental HPSDR Protocol 1 interface
     hpsdr_send_iq(filt_q, filt_i, MAX_BINS / 2);
   }
+
+    // EchoLink mode: nothing goes to the transmitter, speaker muted while talking
+    if (echolink_mode)
+        echolink_finish(output_speaker, output_tx, n_samples);
 
 	if (pf_record) {
 		wav_record(in_tx == 0 ? output_speaker : input_mic, n_samples);
@@ -2568,6 +2583,14 @@ void tr_switch_v2(int tx_on) {
 
 // transmit-receive switch for both sbitx DE and V2 and newer
 void tr_switch(int tx_on) {
+  // EchoLink mode never transmits RF. "Transmit" only routes the mic to the
+  // loopback and tells the EchoLink client; TX_LINE, EXT_PTT, the mixer and
+  // in_tx are all left exactly as they are in receive.
+  if (echolink_mode) {
+    echolink_set_tx(tx_on);
+    return;
+  }
+
   if (tx_on) {                   // switch to transmit
     in_tx = 1;                   // set first so audio thread stops rx_linear()
     tx_process_restart = 1;      // reset FFT state on first tx_process call
@@ -2584,11 +2607,13 @@ void tr_switch(int tx_on) {
 
     set_tx_power_levels();
 
-    if (ext_ptt_enable == 1) {
+    // second, independent interlock: never key the radio in EchoLink mode
+    if (ext_ptt_enable == 1 && !echolink_mode) {
         digitalWrite(EXT_PTT, HIGH);
         delay(20);
     }
-    digitalWrite(TX_LINE, HIGH);
+    if (!echolink_mode)
+        digitalWrite(TX_LINE, HIGH);
     panadapter_fft_reset(panadapter_fft_context);
  
     fwdpower = 0;
@@ -2709,6 +2734,7 @@ void setup()
 		sbitx_version = SBITX_V2;
 
 	setup_audio_codec();
+	echolink_init(); // no-op unless started with --echolink
 	/*
 	 * sound_thread_start() has been moved to sound_start_with_usb() in
 	 * sbitx_gtk.c main(), which is called AFTER ini_parse() so that the
@@ -2908,6 +2934,10 @@ void sdr_request(char *request, char *response)
 		tx_gain = atoi(value);
 		if (in_tx)
 			set_tx_power_levels();
+		// EchoLink mode: the codec input only ever carries the mic, so the MIC
+		// knob sets its gain all the time
+		if (echolink_mode)
+			sound_mixer(audio_card, "Capture", tx_gain);
 		/* USB mic is only active in voice modes (LSB, USB, AM).
 		   All other modes — CW, CWR, FT8, FT4, DIGI, RTTY, 2TONE, FM —
 		   either use the loopback, keyer, or no mic at all. */
@@ -2931,7 +2961,7 @@ void sdr_request(char *request, char *response)
 	else if (!strcmp(cmd, "r1:gain"))
 	{
 		rx_gain = atoi(value);
-		if (!in_tx)
+		if (!in_tx && !echolink_mode)
 			sound_mixer(audio_card, "Capture", rx_gain);
 	}
 	// Volume control scaling adjustment - W2JON
