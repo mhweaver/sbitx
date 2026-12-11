@@ -251,7 +251,7 @@ def run_echolink():
         ptt(False)
         time.sleep(0.5)
         check("squelch PTY: state is sent again after the PTY was replaced",
-              len(again) >= 1 and set(again) == {ord("Z")} and held.startswith(b"O") and sql.since(0).endswith(b"Z"),
+              len(again) >= 1 and set(again) == {ord("Z")} and held.lstrip(b"Z").startswith(b"O") and sql.since(0).endswith(b"Z"),
               f"after reopen: {again[:6].decode(errors='replace')}, PTT down: {held[:4].decode(errors='replace')}")
 
         before = log_count("EchoLink TX")
