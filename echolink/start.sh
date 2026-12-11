@@ -10,21 +10,24 @@
 #   --svxlink       use SvxLink instead of the browser: no Chromium, no PTT bridge
 #   --connect NODE  with --svxlink: connect to this EchoLink node once logged in
 #                   (9999 is the echo test server). Later: echolink/svx.sh connect NODE
+#   --parrot        with --svxlink: local echo test, no EchoLink and no network. Hold the
+#                   PTT, speak, release: SvxLink plays your words back through the radio.
 #
 # Everything this starts is stopped again when sbitx exits, or by echolink/stop.sh.
 # Normal operation is unaffected: start sbitx the usual way afterwards.
 set -u
 . "$(dirname "$0")/common.sh"
 
-REPLACE=0; BROWSER=1; SVX=0; NODE=; SBITX_ARGS=()
+REPLACE=0; BROWSER=1; SVX=0; PARROT=0; NODE=; SBITX_ARGS=()
 while [ $# -gt 0 ]; do
 	case $1 in
 	--replace) REPLACE=1 ;;
 	--no-browser) BROWSER=0 ;;
 	--svxlink) SVX=1 ;;
+	--parrot) SVX=1; PARROT=1; SVX_MODULES=ModuleParrot ;;
 	--connect) NODE=${2:-}; shift ;;
 	--connect=*) NODE=${1#--connect=} ;;
-	-h|--help) sed -n 2,15p "$0"; exit 0 ;;
+	-h|--help) sed -n 2,17p "$0"; exit 0 ;;
 	*) SBITX_ARGS+=("$1") ;;
 	esac
 	shift
@@ -50,12 +53,14 @@ if [ "$SVX" = 1 ]; then
 	if pgrep -x svxlink >/dev/null && ! kill -0 "$(cat "$STATE/svxlink.pid" 2>/dev/null)" 2>/dev/null; then
 		die "another svxlink is running (the packaged service?). Stop it with: sudo systemctl disable --now svxlink"
 	fi
-	if [ ! -f "$STATION" ]; then
-		write_station_template
-		die "created $STATION: put your EchoLink callsign and password in it, then run this again"
+	if [ "$PARROT" = 0 ]; then
+		if [ ! -f "$STATION" ]; then
+			write_station_template
+			die "created $STATION: put your EchoLink callsign and password in it, then run this again"
+		fi
+		[ -n "$(station_get CALLSIGN)" ] && [ -n "$(station_get PASSWORD)" ] ||
+			die "CALLSIGN and PASSWORD are not both set in $STATION"
 	fi
-	[ -n "$(station_get CALLSIGN)" ] && [ -n "$(station_get PASSWORD)" ] ||
-		die "CALLSIGN and PASSWORD are not both set in $STATION"
 	case $NODE in *[!0-9]*) die "--connect takes a node number, got '$NODE'" ;; esac
 elif [ -n "$NODE" ]; then
 	die "--connect only works with --svxlink (in the browser, connect on EchoLink's own page)"
@@ -98,6 +103,22 @@ if [ "$SVX" = 1 ]; then
 	"$SVXLINK" --config="$SVX_DIR/svxlink.conf" >"$SVX_LOG" 2>&1 &
 	SVX_PID=$!
 	echo "$SVX_PID" >"$STATE/svxlink.pid"
+	if [ "$PARROT" = 1 ]; then
+		say "starting SvxLink for a local echo test (log: $SVX_LOG)"
+		for _ in $(seq 40); do
+			kill -0 "$SVX_PID" 2>/dev/null || { tail -5 "$SVX_LOG" >&2; die "SvxLink exited during startup, see $SVX_LOG"; }
+			[ -e "$SQL_PTY" ] && [ -e "$DTMF_PTY" ] && break
+			sleep 0.5
+		done
+		sleep 1
+		svx_cmd '1#'
+		sleep 1.5
+		grep -q 'Activating module Parrot' "$SVX_LOG" || say "WARNING: SvxLink did not switch its echo module on, see: echolink/svx.sh diag"
+		say "ECHO TEST: hold the PTT, speak for a few seconds, release. Your words should come"
+		say "back from the radio's speaker about a second later. Then run: echolink/svx.sh diag"
+		wait "$SBITX_PID"
+		exit 0
+	fi
 	say "starting SvxLink as $(station_get CALLSIGN) (log: $SVX_LOG)"
 	for _ in $(seq 60); do
 		kill -0 "$SVX_PID" 2>/dev/null || { tail -5 "$SVX_LOG" >&2; die "SvxLink exited during startup, see $SVX_LOG"; }
@@ -108,7 +129,7 @@ if [ "$SVX" = 1 ]; then
 		say "logged in to EchoLink"
 		if [ -n "$NODE" ]; then
 			say "connecting to node $NODE"
-			svx_connect "$NODE"
+			svx_connect "$NODE" || say "carrying on; try again with: echolink/svx.sh connect $NODE"
 		else
 			say "connect to a station with: echolink/svx.sh connect NODE   (9999 = echo test)"
 		fi

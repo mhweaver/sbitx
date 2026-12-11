@@ -134,6 +134,21 @@ status changed to ON` is a successful login, `EchoLink QSO state changed to CONN
 successful connection. If the login works but a connection never reaches `CONNECTED`, the
 UDP ports are not getting through: forward them, or set `PROXY_SERVER` in `station.conf`.
 
+If you hear nothing, split the problem with the local echo test. It uses no EchoLink
+login and no network: SvxLink records while the PTT is down and plays it back on release.
+
+```bash
+echolink/start.sh --svxlink --parrot --replace -f
+```
+
+```bash
+echolink/svx.sh diag
+```
+
+If your words come back, the radio, the loopbacks and SvxLink are fine and the fault is
+on the network side. If not, `diag` shows which half failed: whether SvxLink saw the PTT,
+whether it played anything towards the radio, and who has each sound device open.
+
 How it behaves:
 
 - A PTT pressed while the other station is talking takes effect when they stop.

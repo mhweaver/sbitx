@@ -137,6 +137,17 @@ TIMEOUT=600
 TX_DELAY=0
 PREEMPHASIS=0
 EOT
+	# local echo, for testing without the network (start.sh --svxlink --parrot): it
+	# records while the PTT is down and plays it back on release
+	case $SVX_MODULES in *ModuleParrot*) cat >"$SVX_DIR/svxlink.d/ModuleParrot.conf" <<EOT
+[ModuleParrot]
+NAME=Parrot
+ID=1
+FIFO_LEN=60
+REPEAT_DELAY=500
+EOT
+	esac
+	case $SVX_MODULES in *ModuleEchoLink*) ;; *) exit 0 ;; esac
 	cat >"$SVX_DIR/svxlink.d/ModuleEchoLink.conf" <<EOT
 [ModuleEchoLink]
 NAME=EchoLink
@@ -178,5 +189,19 @@ svx_connect() {
 		svx_cmd '2#' || return 1
 		sleep 1.5
 	fi
-	svx_cmd "$node#"
+	local before
+	before=$(grep -c 'QSO state changed to CONNECTED' "$SVX_LOG" 2>/dev/null)
+	svx_cmd "$node#" || return 1
+	# sending the command is not a connection: wait for SvxLink to report one
+	for _ in $(seq 40); do
+		if [ "$(grep -c 'QSO state changed to CONNECTED' "$SVX_LOG" 2>/dev/null)" -gt "${before:-0}" ]; then
+			echo "echolink: connected: $(grep 'QSO state changed to CONNECTED' "$SVX_LOG" | tail -1)"
+			return 0
+		fi
+		sleep 0.5
+	done
+	echo "echolink: NOT CONNECTED to node $node after 20 s. What SvxLink logged:" >&2
+	grep -E 'Connecting to|QSO state changed|ERROR|directory status|DTMF command' "$SVX_LOG" | tail -6 >&2
+	echo "echolink: if it shows CONNECTING and nothing more, UDP 5198/5199 is not reaching this Pi" >&2
+	return 1
 }
