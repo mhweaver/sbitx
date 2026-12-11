@@ -181,27 +181,55 @@ svx_module_active() {
 	grep -E 'ctivating module EchoLink' "$SVX_LOG" 2>/dev/null | tail -1 | grep -q ': Activating'
 }
 
+# Why a connection can fail to complete, most likely first (printed when it does)
+svx_connect_help() {
+	cat >&2 <<EOT
+echolink: SvxLink asked the station to connect and got no answer. Usual reasons:
+  1. The login is too fresh for the other side to know about it. Wait a minute, then:
+       echolink/svx.sh connect $1
+  2. The same callsign is logged in somewhere else (EchoLink phone app, EchoLink Web in
+     a browser). Log out there.
+  3. The router does not pass the replies. Forward UDP ports 5198 and 5199 to this Pi,
+     or set PROXY_SERVER in $STATION,
+     or use the browser client (echolink/start.sh without --svxlink).
+EOT
+}
+
+# Connect to a node and wait until SvxLink reports the connection. Sending the command
+# is not a connection: a station that does not answer leaves SvxLink at CONNECTING, so
+# drop that attempt and try again, a few times.
 svx_connect() {
-	local node=$1
+	local node=$1 tries=${ECHOLINK_CONNECT_TRIES:-4} n before
 	case $node in ''|*[!0-9]*) echo "echolink: node number expected, got '$node'" >&2; return 1 ;; esac
 	[ ${#node} -ge 4 ] || { echo "echolink: SvxLink takes node numbers of 4 digits or more" >&2; return 1; }
-	if ! svx_module_active; then
-		svx_cmd '2#' || return 1
-		sleep 1.5
-	fi
-	local before
-	before=$(grep -c 'QSO state changed to CONNECTED' "$SVX_LOG" 2>/dev/null)
-	svx_cmd "$node#" || return 1
-	# sending the command is not a connection: wait for SvxLink to report one
-	for _ in $(seq 40); do
-		if [ "$(grep -c 'QSO state changed to CONNECTED' "$SVX_LOG" 2>/dev/null)" -gt "${before:-0}" ]; then
-			echo "echolink: connected: $(grep 'QSO state changed to CONNECTED' "$SVX_LOG" | tail -1)"
-			return 0
+	for n in $(seq "$tries"); do
+		if ! svx_module_active; then
+			svx_cmd '2#' || return 1
+			sleep 1.5
 		fi
-		sleep 0.5
+		before=$(grep -c 'QSO state changed to CONNECTED' "$SVX_LOG" 2>/dev/null)
+		svx_cmd "$node#" || return 1
+		for _ in $(seq 40); do
+			if [ "$(grep -c 'QSO state changed to CONNECTED' "$SVX_LOG" 2>/dev/null)" -gt "${before:-0}" ]; then
+				echo "echolink: connected: $(grep 'QSO state changed to CONNECTED' "$SVX_LOG" | tail -1)"
+				return 0
+			fi
+			sleep 0.5
+		done
+		[ "$n" -lt "$tries" ] || break
+		echo "echolink: no answer from node $node after 20 s, trying again ($((n + 1)) of $tries)"
+		# "#" drops the attempt that is still pending (SvxLink will not dial a station it
+		# is already connecting to). If nothing was pending it switches the EchoLink
+		# module off instead; the next round switches it back on.
+		svx_cmd '#' || return 1
+		sleep 3
 	done
-	echo "echolink: NOT CONNECTED to node $node after 20 s. What SvxLink logged:" >&2
-	grep -E 'Connecting to|QSO state changed|ERROR|directory status|DTMF command' "$SVX_LOG" | tail -6 >&2
-	echo "echolink: if it shows CONNECTING and nothing more, UDP 5198/5199 is not reaching this Pi" >&2
+	echo "echolink: NOT CONNECTED to node $node after $tries attempts. What SvxLink logged last:" >&2
+	grep -E 'Connecting to|QSO state changed|ERROR|directory status' "$SVX_LOG" | tail -4 >&2
+	if grep 'directory status changed' "$SVX_LOG" | tail -1 | grep -q 'to ON$'; then
+		svx_connect_help "$node"
+	else
+		echo "echolink: SvxLink is not logged in to EchoLink (callsign, password or network)." >&2
+	fi
 	return 1
 }

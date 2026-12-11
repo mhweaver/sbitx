@@ -129,7 +129,8 @@ if [ "$SVX" = 1 ]; then
 		say "logged in to EchoLink"
 		if [ -n "$NODE" ]; then
 			say "connecting to node $NODE"
-			svx_connect "$NODE" || say "carrying on; try again with: echolink/svx.sh connect $NODE"
+			sleep 5   # a login this fresh is not always known to the other station yet
+			svx_connect "$NODE" || say "carrying on without a connection"
 		else
 			say "connect to a station with: echolink/svx.sh connect NODE   (9999 = echo test)"
 		fi

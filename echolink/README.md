@@ -129,10 +129,20 @@ echolink/svx.sh disconnect
 echolink/svx.sh status
 ```
 
-Node numbers need 4 digits or more. `status` shows SvxLink's log: `EchoLink directory
-status changed to ON` is a successful login, `EchoLink QSO state changed to CONNECTED` a
-successful connection. If the login works but a connection never reaches `CONNECTED`, the
-UDP ports are not getting through: forward them, or set `PROXY_SERVER` in `station.conf`.
+Node numbers need 4 digits or more. `connect` waits for SvxLink to report the connection
+and tries up to four times. `status` shows SvxLink's log: `EchoLink directory status
+changed to ON` is a successful login, `EchoLink QSO state changed to CONNECTED` a
+successful connection.
+
+If the login works but the connection stays at `CONNECTING`, SvxLink asked and got no
+answer. The usual reasons, most likely first:
+
+1. The login is too fresh for the other station to know about it. Wait a minute and run
+   `echolink/svx.sh connect NODE` again.
+2. The same callsign is logged in somewhere else (the EchoLink phone app, EchoLink Web in
+   a browser). Log out there.
+3. The router does not pass the replies. Forward UDP ports 5198 and 5199 to the Pi, or
+   set `PROXY_SERVER` in `station.conf`, or use the browser client.
 
 If you hear nothing, split the problem with the local echo test. It uses no EchoLink
 login and no network: SvxLink records while the PTT is down and plays it back on release.
