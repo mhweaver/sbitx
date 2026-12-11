@@ -6,6 +6,9 @@
 #   echolink/svx.sh status         what SvxLink has logged lately
 #   echolink/svx.sh diag           a report for fault-finding: who holds which sound
 #                                  device, and how often audio went each way
+#   echolink/svx.sh net            network check for a connection that stays at CONNECTING:
+#                                  the router's port forwards, and 45 s of counting
+#                                  EchoLink packets out and back (asks for sudo)
 #   echolink/svx.sh cmd DIGITS     send any DTMF command, e.g. "1#" (say who is connected)
 . "$(dirname "$0")/common.sh"
 
@@ -59,11 +62,39 @@ diag)
 	echo "== sbitx log"
 	grep -E 'EchoLink|rror|ailed|nderrun|verrun|oopback' "$STATE/sbitx.log" 2>/dev/null | sort | uniq -c | sort -rn | head -15
 	;;
+net)
+	echo "== this Pi"
+	ip -4 -o addr show scope global 2>/dev/null | awk '{print "   " $2 ": " $4}'
+	echo "   default route: $(ip route show default 2>/dev/null | head -1)"
+	echo "== who has the EchoLink ports open here (expect svxlink on 5198 and 5199)"
+	ss -ulnp 2>/dev/null | grep -E ':(5198|5199) ' | awk '{print "   " $4 "  " $NF}'
+	echo "== the router's port forwards (UPnP)"
+	if command -v upnpc >/dev/null 2>&1; then
+		u=$(timeout 20 upnpc -l 2>&1)
+		if echo "$u" | grep -q 'No IGD UPnP Device found'; then
+			echo "   the router does not answer UPnP: forwards have to be set in the router itself"
+		else
+			ext=$(echo "$u" | sed -n 's/^ExternalIPAddress = //p' | head -1)
+			# the address itself is not printed, so this report can be shared
+			echo "   router's outside address is: $("$EL_DIR/netcheck.py" --classify "${ext:-none}")"
+			echo "$u" | grep -E '^ *[0-9]+ +(UDP|TCP) ' | grep -E '519[89]' | sed 's/^/   forward: /'
+			echo "$u" | grep -E '^ *[0-9]+ +(UDP|TCP) ' | grep -qE '519[89]' ||
+				echo "   NO forward for 5198/5199. Add them with: upnpc -r 5198 UDP 5199 UDP"
+		fi
+	else
+		echo "   upnpc not installed (sudo apt install miniupnpc), so the router was not asked"
+	fi
+	echo "== EchoLink packets (SvxLink dials every 30 s when started with --connect)"
+	sudo python3 "$EL_DIR/netcheck.py" 45
+	echo "== SvxLink in the same time"
+	grep -E 'QSO state changed|Trying autoconnect|Incoming EchoLink|WARNING|ERROR' "$SVX_LOG" 2>/dev/null |
+		grep -v 'Could not find audio clip' | tail -6 | sed 's/^/   /'
+	;;
 cmd)
 	svx_cmd "${2:?digits}"
 	;;
 *)
-	sed -n 2,9p "$0"
+	sed -n 2,12p "$0"
 	exit 1
 	;;
 esac
