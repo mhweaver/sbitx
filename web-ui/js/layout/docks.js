@@ -21,6 +21,17 @@ export class DockManager {
     this._bindControls();
   }
 
+  isDashboardOpen() {
+    return !this.layout.leftOpen && !this.layout.rightOpen;
+  }
+
+  toggleDashboard() {
+    const inDash = this.isDashboardOpen();
+    this.layout.leftOpen = inDash;
+    this.layout.rightOpen = inDash;
+    this.render();
+  }
+
   _bindControls() {
     document.getElementById('btn-dock-left').addEventListener('click', () => {
       this.layout.leftOpen = !this.layout.leftOpen;
@@ -28,12 +39,6 @@ export class DockManager {
     });
     document.getElementById('btn-dock-right').addEventListener('click', () => {
       this.layout.rightOpen = !this.layout.rightOpen;
-      this.render();
-    });
-    document.getElementById('btn-dock-dash').addEventListener('click', () => {
-      const inDash = !this.layout.leftOpen && !this.layout.rightOpen;
-      this.layout.leftOpen = inDash;
-      this.layout.rightOpen = inDash;
       this.render();
     });
 
@@ -104,7 +109,7 @@ export class DockManager {
     const splitter = document.getElementById('dock-splitter');
     const dashView = document.getElementById('dashboard-view');
 
-    const inDash = !this.layout.leftOpen && !this.layout.rightOpen;
+    const inDash = this.isDashboardOpen();
     leftDock.hidden = !this.layout.leftOpen;
     rightDock.hidden = !this.layout.rightOpen;
     splitter.hidden = !(this.layout.leftOpen && this.layout.rightOpen);
@@ -112,7 +117,8 @@ export class DockManager {
 
     document.getElementById('btn-dock-left').classList.toggle('active', this.layout.leftOpen);
     document.getElementById('btn-dock-right').classList.toggle('active', this.layout.rightOpen);
-    document.getElementById('btn-dock-dash').classList.toggle('active', inDash);
+    const dashBtn = document.getElementById('btn-dock-dash');
+    if (dashBtn) dashBtn.classList.toggle('active', inDash);
 
     for (const id of this.moduleIds) {
       const root = this.moduleRoots[id];

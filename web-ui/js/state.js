@@ -4,6 +4,14 @@
 
 export const ALL_MODULES = ['PAN', 'DIGI', 'MAIN', 'DSP/CW', 'ALL', 'LOG', 'CMD', 'SET', 'EXT'];
 
+export const DEFAULT_TOP_ITEMS = ['DASH', 'TUNE', 'TX', 'MUTE', 'AF', 'IF'];
+
+export const TOP_SPECIAL_ITEMS = [
+  { id: 'DASH', label: 'DASH', topLabel: 'VIEW', desc: 'Toggle Custom Dashboard' },
+  { id: 'TUNE', label: 'TUNE', topLabel: 'CARRIER', desc: 'Transmit Tune Carrier' },
+  { id: 'TX',   label: 'TX',   topLabel: 'PTT',     desc: 'PTT Transmit with Watchdog' },
+];
+
 export const BAND_SPOTS = [
   { label: '80M FT8', freq: 3573000, mode: 'FT8' },
   { label: '40M CW',  freq: 7030000, mode: 'CW' },

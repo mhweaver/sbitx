@@ -24,6 +24,7 @@ typedef struct {
 	int bw_low_hz;
 	int bw_high_hz;
 	int af_gain;
+	bool mute;
 	int if_gain;
 	char agc[16];
 	int drive;
@@ -125,6 +126,7 @@ int radio_core_vfo_copy_ab(void);
 int radio_core_set_bw(int low_hz, int high_hz);
 int radio_core_set_step(int step_hz);
 int radio_core_set_af_gain(int val);
+int radio_core_set_mute(bool on);
 int radio_core_set_if_gain(int val);
 int radio_core_set_agc(const char *agc);
 int radio_core_set_drive(int val);

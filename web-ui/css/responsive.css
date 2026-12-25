@@ -1,14 +1,17 @@
 /* --- Compact 800x480 Pi Touchscreen Adjustments --- */
 @media (max-width: 860px) {
   .top-cluster {
-    grid-template-columns: 1fr 190px auto;
+    grid-template-columns: minmax(170px, 0.9fr) 152px minmax(220px, 1.35fr);
     gap: 4px;
     padding: 3px 4px;
   }
-  .vfo-digits { font-size: 20px; }
-  .meter-canvas-box { width: 182px; height: 40px; }
-  .bevel-key { min-height: 38px; min-width: 42px; }
-  .bevel-key.tx-key { min-width: 50px; }
+  .vfo-digits { font-size: 19px; }
+  .meter-canvas-box { width: 144px; height: 38px; }
+  .bevel-key { min-height: 38px; min-width: 40px; }
+  .bevel-key.mini { min-width: 34px; }
+  .bevel-key.top-quick-key { min-width: 44px; }
+  .bevel-key.top-quick-key.tx-key { min-width: 50px; }
+  .bevel-key.top-edit-key { min-width: 26px; width: 28px; }
 }
 
 /* --- Compact/Portrait 2-Row Header + Stacked Flex Docks (<= 620px, Zero App Scroll) --- */
@@ -52,25 +55,36 @@
   .meter-footer { font-size: 8.5px; padding: 0 1px; justify-content: center; }
   .supply-readout { display: none; }
 
-  /* Slim single-row dock + TUNE/TX bar (~30px tall) */
+  /* Slim single-row pinned L/R + scrollable quick-controls + customize bar (~32px tall) */
   .action-cluster {
     grid-column: 1 / -1;
     grid-row: 2;
-    justify-content: space-between;
     gap: 4px;
   }
   .action-cluster .bevel-key {
     position: relative;
-    min-height: 29px;
-    min-width: 40px;
+    min-height: 30px;
+    min-width: 36px;
     flex-direction: row;
     align-items: center;
     justify-content: center;
-    padding: 0 6px;
+    padding: 0 5px;
+    gap: 3px;
   }
-  .action-cluster .bevel-key.tx-key { min-width: 56px; }
-  .action-cluster .bevel-key .key-top { display: none; }
-  .action-cluster .bevel-key .key-val { font-size: 11px; padding: 0 0 2px; }
+  .action-cluster .bevel-key.top-quick-key { min-width: 46px; padding: 0 6px; }
+  .action-cluster .bevel-key.top-quick-key.tx-key { min-width: 50px; }
+  .action-cluster .bevel-key.top-edit-key { min-width: 28px; width: 28px; padding: 0; }
+  .action-cluster .bevel-key .key-top {
+    background: none;
+    border: none;
+    padding: 0 0 2px;
+    font-size: 8.5px;
+  }
+  .action-cluster .dock-toggle-strip .key-top,
+  .action-cluster .top-edit-key .key-top,
+  .action-cluster .tx-key .key-top,
+  .action-cluster [data-top-item="DASH"] .key-top { display: none; }
+  .action-cluster .bevel-key .key-val { font-size: 11px; padding: 0 0 2px; flex: 0 0 auto; }
   .action-cluster .bevel-key .key-led {
     position: absolute;
     left: 0;
@@ -99,21 +113,24 @@
 @media (max-height: 500px) and (min-width: 500px) {
   .console-shell { --pan-ruler-h: 20px; }
   .top-cluster {
-    grid-template-columns: minmax(190px, 1.3fr) 174px auto;
+    grid-template-columns: minmax(170px, 0.9fr) 148px minmax(220px, 1.35fr);
     gap: 4px;
     padding: 2px 4px;
   }
   .vfo-well { padding: 2px 6px; }
   .station-badge { display: none; }
   .vfo-digits { font-size: 18px; }
-  .vfo-b { min-width: 74px; padding: 1px 4px; }
+  .vfo-b { min-width: 72px; padding: 1px 4px; }
   .vfo-b-digits { font-size: 11px; }
   .meter-bezel { padding: 1px 3px; }
-  .meter-canvas-box { width: 166px; height: 32px; }
+  .meter-canvas-box { width: 140px; height: 32px; }
   .meter-footer { font-size: 8.5px; }
   .supply-readout { display: none; }
-  .bevel-key { min-height: 34px; min-width: 40px; }
-  .bevel-key.tx-key { min-width: 48px; }
+  .bevel-key { min-height: 34px; min-width: 38px; }
+  .bevel-key.mini { min-width: 32px; }
+  .bevel-key.top-quick-key { min-width: 44px; }
+  .bevel-key.top-quick-key.tx-key { min-width: 48px; }
+  .bevel-key.top-edit-key { min-width: 26px; width: 28px; }
   .dock-tabbar { min-height: 24px; }
   .dock-tab { padding: 3px 8px; font-size: 10px; }
   .pan-toolbar { padding: 2px 5px; font-size: 10px; }

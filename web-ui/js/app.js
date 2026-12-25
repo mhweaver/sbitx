@@ -69,11 +69,26 @@ class ConsoleApp {
     const getState = () => this.state;
     const getCapabilities = () => this.capabilities;
 
-    this.topBar = new TopBarComponent({ client: this.client, getState });
+    this.topBar = new TopBarComponent({
+      client: this.client,
+      getState,
+      getCapabilities,
+      getArmedId: () => this.focusStrip.getArmedId(),
+      onArmFocus: (tile) => {
+        this.openPickerTileId = null;
+        this.focusStrip.armOrToggle(tile);
+        this._renderDecks();
+      },
+      onToggleDashboard: () => this.docks && this.docks.toggleDashboard(),
+      isDashboardOpen: () => Boolean(this.docks && this.docks.isDashboardOpen()),
+    });
     this.focusStrip = new FocusStripComponent({
       client: this.client,
       getState,
-      onDisarm: () => this._renderDecks(),
+      onDisarm: () => {
+        this._renderDecks();
+        this.topBar.render(this.state, this.rigId);
+      },
     });
     this.panPanel = new PanPanelComponent({
       root: this.moduleRoots['PAN'],
@@ -91,10 +106,13 @@ class ConsoleApp {
       getArmedId: () => this.focusStrip.getArmedId(),
       getOpenPickerId: () => this.openPickerTileId,
       onArmFocus: (tile) => {
+        this.topBar.closeOverlays();
         this.focusStrip.armOrToggle(tile);
         this._renderDecks();
+        this.topBar.render(this.state, this.rigId);
       },
       onTogglePicker: (tileId) => {
+        this.topBar.closeOverlays();
         this.openPickerTileId = tileId;
         this._renderDecks();
       },
@@ -180,6 +198,7 @@ class ConsoleApp {
         }
         this.panPanel.configureStream(1024);
         this.client.send('log.query', { limit: 50 });
+        this.topBar.render(this.state, this.rigId);
         this._renderDecks();
         this.extPanel.render(this.rigId, this.capabilities);
       } else if ((type === 'state.snapshot' || type === 'state.patch') && payload) {

@@ -207,7 +207,7 @@ static void send_state_message(struct mg_connection *c, const char *msg_type)
 	         "\"vfo_a_mode\":\"%s\",\"vfo_b_mode\":\"%s\","
 	         "\"freq_hz\":%llu,\"mode\":\"%s\",\"band\":\"%s\","
 	         "\"step_hz\":%d,\"bw_low_hz\":%d,\"bw_high_hz\":%d,"
-	         "\"af_gain\":%d,\"if_gain\":%d,\"agc\":\"%s\","
+	         "\"af_gain\":%d,\"mute\":%s,\"if_gain\":%d,\"agc\":\"%s\","
 	         "\"drive\":%d,\"mic_gain\":%d,\"comp\":%d,\"cessb\":%s,"
 	         "\"rit_on\":%s,\"rit_hz\":%d,\"split\":%s,"
 	         "\"nr\":%s,\"nb\":%s,\"notch_on\":%s,\"notch_hz\":%d,"
@@ -221,7 +221,7 @@ static void send_state_message(struct mg_connection *c, const char *msg_type)
 	         st.vfo_a_mode, st.vfo_b_mode,
 	         (unsigned long long)st.freq_hz, st.mode, st.band,
 	         st.step_hz, st.bw_low_hz, st.bw_high_hz,
-	         st.af_gain, st.if_gain, st.agc,
+	         st.af_gain, st.mute ? "true" : "false", st.if_gain, st.agc,
 	         st.drive, st.mic_gain, st.comp, st.cessb ? "true" : "false",
 	         st.rit_on ? "true" : "false", st.rit_hz, st.split ? "true" : "false",
 	         st.nr ? "true" : "false", st.nb ? "true" : "false",
@@ -438,8 +438,8 @@ static void handle_ws_json(ws_client_t *cl, struct mg_str json)
 			"\"capabilities\":{\"rx_panadapter\":true,\"tx_panadapter\":true,"
 			"\"panadapter_history\":true,\"audio_rx\":true,\"audio_tx\":true,"
 			"\"ftx_queue\":true,\"rigctld\":true,\"tci\":false,"
-			"\"controls\":[\"BAND\",\"MODE\",\"STEP\",\"BW\",\"AF\",\"AGC\",\"RIT\",\"SPLIT\","
-			"\"NR\",\"NB\",\"NOTCH\",\"WPM\",\"PITCH\",\"A/B\","
+			"\"controls\":[\"BAND\",\"MODE\",\"STEP\",\"BW\",\"AF\",\"MUTE\",\"AGC\",\"RIT\",\"SPLIT\","
+			"\"NR\",\"NB\",\"NOTCH\",\"LOW\",\"HIGH\",\"WPM\",\"PITCH\",\"A/B\","
 			"\"IF\",\"DRIVE\",\"MIC\",\"COMP\",\"CESSB\",\"SQUELCH\",\"TUNE\"]}}}",
 			esc_id, (unsigned long long)ptt_wd_monotonic_ms(),
 			cl->session_id, VER_STR,
@@ -540,6 +540,7 @@ static void handle_ws_json(ws_client_t *cl, struct mg_str json)
 
 		if (mg_json_get_num(json, "$.payload.step_hz", &dval)) radio_core_set_step((int)llround(dval));
 		if (mg_json_get_num(json, "$.payload.af_gain", &dval)) radio_core_set_af_gain((int)llround(dval));
+		if (mg_json_get_bool(json, "$.payload.mute", &bval)) radio_core_set_mute(bval);
 		if (mg_json_get_num(json, "$.payload.if_gain", &dval)) radio_core_set_if_gain((int)llround(dval));
 		if ((sval = mg_json_get_str(json, "$.payload.agc")) != NULL) { radio_core_set_agc(sval); free(sval); }
 		if (mg_json_get_num(json, "$.payload.drive", &dval)) radio_core_set_drive((int)llround(dval));

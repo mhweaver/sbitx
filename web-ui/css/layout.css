@@ -36,9 +36,9 @@ button, input, select {
 /* --- Top Transceiver Cluster --- */
 .top-cluster {
   display: grid;
-  grid-template-columns: minmax(250px, 1.35fr) 268px auto;
-  gap: 6px;
-  padding: 5px 6px;
+  grid-template-columns: minmax(230px, 1fr) 216px minmax(280px, 1.35fr);
+  gap: 5px;
+  padding: 4px 5px;
   background: var(--panel-bg);
   border-bottom: 2px solid var(--border-dark);
   box-shadow: inset 0 1px 0 var(--border-hi);
@@ -182,7 +182,7 @@ html[data-style="daylight"] .hw-flag.on { color: #ffffff; }
 
 .meter-canvas-box {
   position: relative;
-  width: 224px;
+  width: 206px;
   height: 42px;
   overflow: hidden;
   flex-shrink: 0;
@@ -208,18 +208,34 @@ html[data-style="daylight"] .hw-flag.on { color: #ffffff; }
   white-space: nowrap;
 }
 
-/* Action Cluster: Dock Toggle + TUNE/TX */
+/* Action Cluster: Pinned L/R + Scrollable Configurable Quick-Control Strip + Customize Button */
 .action-cluster {
   display: flex;
-  gap: 6px;
+  gap: 4px;
   align-items: stretch;
+  min-width: 0;
+  overflow: hidden;
 }
 
-.dock-toggle-strip,
-.tx-cluster {
+.dock-toggle-strip {
   display: flex;
   gap: 3px;
+  flex-shrink: 0;
 }
+
+.top-quick-strip {
+  display: flex;
+  align-items: stretch;
+  gap: 3px;
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  touch-action: pan-x;
+  -webkit-overflow-scrolling: touch;
+}
+.top-quick-strip::-webkit-scrollbar { display: none; }
 
 
 /* --- Workspace: Modular IDE Docks + Dashboard --- */

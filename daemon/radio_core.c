@@ -843,11 +843,23 @@ int radio_core_set_af_gain(int val)
 {
 	if (val < 0) val = 0;
 	if (val > 100) val = 100;
-	send_sdr_int("r1:volume=%lld", val);
 	pthread_mutex_lock(&g_mu);
 	g_state.af_gain = val;
+	bool muted = g_state.mute;
 	g_state.state_version++;
 	pthread_mutex_unlock(&g_mu);
+	send_sdr_int("r1:volume=%lld", muted ? 0 : val);
+	return 0;
+}
+
+int radio_core_set_mute(bool on)
+{
+	pthread_mutex_lock(&g_mu);
+	g_state.mute = on;
+	int vol = on ? 0 : g_state.af_gain;
+	g_state.state_version++;
+	pthread_mutex_unlock(&g_mu);
+	send_sdr_int("r1:volume=%lld", vol);
 	return 0;
 }
 

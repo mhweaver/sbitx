@@ -48,27 +48,20 @@
         </div>
       </section>
 
-      <!-- Dock Strip + Prominent TUNE / TX Cluster -->
-      <section class="action-cluster" aria-label="Layout and Transmit Controls">
+      <!-- Fixed L/R Dock Buttons + Scrollable Configurable Quick-Control Strip + Customize Button -->
+      <section class="action-cluster" aria-label="Layout and Quick Controls">
         <div class="dock-toggle-strip" role="group" aria-label="Dock Controls">
           <button id="btn-dock-left" class="bevel-key mini active" type="button" data-dock-toggle="left">
             <span class="key-top">DOCK</span><span class="key-val">L</span><span class="key-led"></span>
-          </button>
-          <button id="btn-dock-dash" class="bevel-key mini" type="button" data-dock-toggle="dash">
-            <span class="key-top">VIEW</span><span class="key-val">DASH</span><span class="key-led"></span>
           </button>
           <button id="btn-dock-right" class="bevel-key mini active" type="button" data-dock-toggle="right">
             <span class="key-top">DOCK</span><span class="key-val">R</span><span class="key-led"></span>
           </button>
         </div>
-        <div class="tx-cluster">
-          <button id="btn-tune" class="bevel-key tx-key tune-key" type="button">
-            <span class="key-top">CARRIER</span><span class="key-val">TUNE</span><span class="key-led"></span>
-          </button>
-          <button id="btn-tx" class="bevel-key tx-key ptt-key" type="button">
-            <span class="key-top" id="tx-wd-label">PTT · 5.0s</span><span class="key-val">TX</span><span class="key-led"></span>
-          </button>
-        </div>
+        <div id="top-quick-strip" class="top-quick-strip" role="toolbar" aria-label="Customizable Quick Controls"></div>
+        <button id="btn-top-edit" class="bevel-key top-edit-key" type="button" title="Customize top bar controls" aria-label="Customize top bar controls">
+          <span class="key-top">BAR</span><span class="key-val">+</span><span class="key-led"></span>
+        </button>
       </section>
     </header>
 
@@ -135,6 +128,12 @@
         <span id="focus-max-lbl" class="focus-bound">100</span>
       </div>
     </section>
+
+    <!-- Bottom Overlay Picker for Top-Bar Picker Controls (BAND, MODE, STEP) -->
+    <section id="top-picker-overlay" class="top-picker-overlay" hidden aria-label="Quick Option Selector"></section>
+
+    <!-- Floating Overlay Customizer for Top-Bar Quick Controls -->
+    <section id="topbar-editor" class="topbar-editor" hidden aria-label="Customize Top Bar Controls"></section>
   </div>
 
   <!-- Watchdog Trip / RF Alert Toast -->
