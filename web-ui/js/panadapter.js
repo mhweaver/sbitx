@@ -306,7 +306,7 @@ export class PanadapterView {
     const w = Math.floor((parent ? parent.clientWidth : canvas.clientWidth) || fallbackW);
     const h = Math.floor((parent ? parent.clientHeight : canvas.clientHeight) || fallbackH);
     if (w < 10 || h < 10) return [0, 0];
-    if (Math.abs(w - this._dims[keyW]) > 1 || Math.abs(h - this._dims[keyH]) > 1 || !this._dims[keyW]) {
+    if (w !== this._dims[keyW] || h !== this._dims[keyH]) {
       this._dims[keyW] = w;
       this._dims[keyH] = h;
       canvas.width = w;

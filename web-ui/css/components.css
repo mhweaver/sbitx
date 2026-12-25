@@ -218,27 +218,55 @@
 
 .pan-spec-pane {
   position: relative;
-  min-height: 70px;
+  min-height: 24px;
   overflow: hidden;
   flex-shrink: 0;
 }
 
 .pan-ruler-divider {
-  height: 22px;
+  height: 26px;
   background: var(--panel-bg);
-  border-top: 1px solid var(--border-mid);
-  border-bottom: 1px solid var(--border-mid);
+  border-top: 1px solid var(--border-hi);
+  border-bottom: 1px solid var(--border-hi);
   cursor: ns-resize;
   touch-action: none;
+  user-select: none;
   position: relative;
   flex-shrink: 0;
   overflow: hidden;
+}
+.pan-ruler-divider::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 2px;
+  transform: translateX(-50%);
+  width: 34px;
+  height: 3px;
+  border-top: 1px solid var(--accent);
+  border-bottom: 1px solid var(--accent);
+  opacity: 0.75;
+  pointer-events: none;
+}
+.pan-ruler-divider:hover,
+.pan-ruler-divider.dragging {
+  border-top-color: var(--accent);
+  border-bottom-color: var(--accent);
+  background: var(--tab-active-bg);
+}
+.pan-ruler-divider:hover::after,
+.pan-ruler-divider.dragging::after {
+  opacity: 1;
+}
+.pan-ruler-divider .pan-canvas {
+  pointer-events: none;
+  cursor: ns-resize;
 }
 
 .pan-wf-pane {
   flex: 1;
   position: relative;
-  min-height: 70px;
+  min-height: 24px;
   overflow: hidden;
 }
 

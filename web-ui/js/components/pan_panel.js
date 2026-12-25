@@ -110,21 +110,52 @@ export class PanPanelComponent {
     const stage = this.root.querySelector('#pan-stage');
     const specPane = this.root.querySelector('#pan-spec-pane');
     const divider = this.root.querySelector('#pan-ruler-divider');
+    const applySplit = (ratio, persist = false) => {
+      const r = Math.max(0.10, Math.min(0.90, ratio));
+      this.specRatio = r;
+      const divH = divider.offsetHeight || 26;
+      const avail = Math.max(48, (stage.clientHeight || 240) - divH);
+      specPane.style.height = `${Math.round(r * avail)}px`;
+      if (persist) {
+        try { localStorage.setItem('sbitx_pan_split', r.toFixed(3)); } catch (_) {}
+      }
+      if (this.view) this.view.renderSpectrumAndRuler();
+    };
+    try {
+      const saved = parseFloat(localStorage.getItem('sbitx_pan_split'));
+      if (Number.isFinite(saved) && saved >= 0.10 && saved <= 0.90) {
+        this.specRatio = saved;
+        specPane.style.height = `${(saved * 100).toFixed(1)}%`;
+      }
+    } catch (_) {}
+
     let resizing = false;
+    let grabOffset = 0;
     divider.addEventListener('pointerdown', (ev) => {
+      ev.preventDefault();
       resizing = true;
+      const dRect = divider.getBoundingClientRect();
+      grabOffset = ev.clientY - (dRect.top + dRect.height * 0.5);
+      divider.classList.add('dragging');
       divider.setPointerCapture(ev.pointerId);
     });
     divider.addEventListener('pointermove', (ev) => {
       if (!resizing) return;
       const rect = stage.getBoundingClientRect();
-      this.specRatio = Math.max(0.22, Math.min(0.76, (ev.clientY - rect.top) / rect.height));
-      specPane.style.height = `${(this.specRatio * 100).toFixed(1)}%`;
-      if (this.view) this.view.renderSpectrumAndRuler();
+      const divH = divider.offsetHeight || 26;
+      const avail = Math.max(48, rect.height - divH);
+      const centerY = ev.clientY - grabOffset - rect.top - divH * 0.5;
+      applySplit(centerY / avail, false);
     });
-    const endResize = () => { resizing = false; };
+    const endResize = () => {
+      if (!resizing) return;
+      resizing = false;
+      divider.classList.remove('dragging');
+      applySplit(this.specRatio, true);
+    };
     divider.addEventListener('pointerup', endResize);
     divider.addEventListener('pointercancel', endResize);
+    divider.addEventListener('dblclick', () => applySplit(0.48, true));
 
     this.view = new PanadapterView({
       specCanvas: this.root.querySelector('#pan-spec-canvas'),
