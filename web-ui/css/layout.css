@@ -1,0 +1,393 @@
+/* --- Base Reset --- */
+*, *::before, *::after { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--chassis-bg);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+button, input, select {
+  font-family: inherit;
+  color: inherit;
+}
+
+.console-shell {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100vh;
+  height: 100dvh;
+  background: var(--chassis-bg);
+}
+
+/* --- Top Transceiver Cluster --- */
+.top-cluster {
+  display: grid;
+  grid-template-columns: minmax(250px, 1.35fr) 268px auto;
+  gap: 6px;
+  padding: 5px 6px;
+  background: var(--panel-bg);
+  border-bottom: 2px solid var(--border-dark);
+  box-shadow: inset 0 1px 0 var(--border-hi);
+  align-items: stretch;
+  flex-shrink: 0;
+}
+
+/* Recessed VFO Well */
+.vfo-well {
+  background: var(--panel-recess);
+  border: 1px solid var(--border-mid);
+  box-shadow: inset 0 2px 5px rgba(0, 0, 0, 0.75);
+  padding: 4px 8px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  min-width: 0;
+}
+
+.vfo-meta-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 10px;
+  font-family: var(--font-mono);
+  letter-spacing: 0.04em;
+}
+
+.station-badge {
+  color: var(--vfo-sub);
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.conn-badge {
+  padding: 1px 5px;
+  font-size: 9px;
+  font-weight: 700;
+  border: 1px solid var(--border-mid);
+  background: var(--panel-bg);
+  color: var(--text-muted);
+}
+.conn-badge[data-state="connected"] { color: var(--led-on); border-color: var(--led-on); }
+.conn-badge[data-state="sim"] { color: var(--led-warn); border-color: var(--led-warn); }
+.conn-badge[data-state="error"] { color: var(--led-tx); border-color: var(--led-tx); }
+
+.vfo-flags {
+  display: flex;
+  gap: 3px;
+}
+
+.hw-flag {
+  padding: 1px 4px;
+  font-size: 9px;
+  font-weight: 700;
+  border: 1px solid var(--border-mid);
+  color: var(--text-muted);
+  background: transparent;
+}
+.hw-flag.on {
+  background: var(--accent);
+  color: #000000;
+  border-color: var(--accent);
+}
+html[data-style="daylight"] .hw-flag.on { color: #ffffff; }
+
+.vfo-readouts {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.vfo-a {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  cursor: ew-resize;
+  touch-action: none;
+  padding: 2px 4px;
+  border: 1px solid transparent;
+}
+.vfo-a:hover, .vfo-a:focus {
+  border-color: var(--border-hi);
+  outline: none;
+}
+
+.vfo-tag {
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--vfo-sub);
+  font-family: var(--font-mono);
+}
+
+.vfo-digits {
+  font-family: var(--font-mono);
+  font-size: 27px;
+  font-weight: 700;
+  line-height: 1.05;
+  letter-spacing: 0.03em;
+  color: var(--vfo-color);
+  font-variant-numeric: tabular-nums;
+}
+
+.vfo-unit {
+  font-size: 10px;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+}
+
+.vfo-b {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  background: transparent;
+  border: 1px solid var(--border-mid);
+  padding: 2px 6px;
+  cursor: pointer;
+  min-width: 98px;
+}
+.vfo-b:hover { border-color: var(--accent); }
+.vfo-b-label { font-size: 9px; color: var(--text-muted); font-family: var(--font-mono); }
+.vfo-b-digits { font-size: 13px; font-weight: 700; font-family: var(--font-mono); color: var(--vfo-sub); font-variant-numeric: tabular-nums; }
+.vfo-b-mode { font-size: 9px; color: var(--text-secondary); font-family: var(--font-mono); }
+
+/* Analog S-Meter Bezel */
+.meter-bezel {
+  background: var(--meter-bg);
+  border: 1px solid var(--border-mid);
+  box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.7);
+  padding: 3px 4px 2px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+
+#smeter-canvas {
+  display: block;
+  width: 258px;
+  height: 54px;
+}
+
+.meter-footer {
+  display: flex;
+  justify-content: space-between;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--text-secondary);
+  padding: 0 3px;
+}
+
+/* Action Cluster: Dock Toggle + TUNE/TX */
+.action-cluster {
+  display: flex;
+  gap: 6px;
+  align-items: stretch;
+}
+
+.dock-toggle-strip,
+.tx-cluster {
+  display: flex;
+  gap: 3px;
+}
+
+
+/* --- Workspace: Modular IDE Docks + Dashboard --- */
+.workspace {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--chassis-bg);
+}
+
+.ide-dock {
+  display: flex;
+  flex-direction: column;
+  min-width: 240px;
+  min-height: 0;
+  background: var(--panel-bg);
+  border: 1px solid var(--border-mid);
+  overflow: hidden;
+}
+
+#dock-left { flex: 1.35 1 56%; }
+#dock-right { flex: 1 1 44%; }
+.ide-dock[hidden] { display: none; }
+
+.dock-splitter {
+  width: 6px;
+  cursor: col-resize;
+  background: var(--chassis-bg);
+  border-left: 1px solid var(--border-dark);
+  border-right: 1px solid var(--border-dark);
+  flex-shrink: 0;
+}
+.dock-splitter:hover { background: var(--border-hi); }
+.dock-splitter[hidden] { display: none; }
+
+.dock-tabbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: var(--chassis-bg);
+  border-bottom: 1px solid var(--border-mid);
+  min-height: 30px;
+  flex-shrink: 0;
+}
+
+.dock-tabs {
+  display: flex;
+  overflow-x: auto;
+  scrollbar-width: none;
+  flex: 1;
+}
+.dock-tabs::-webkit-scrollbar { display: none; }
+
+.dock-tab {
+  background: var(--tab-bg);
+  border: none;
+  border-right: 1px solid var(--border-dark);
+  border-bottom: 2px solid transparent;
+  padding: 5px 10px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  color: var(--text-secondary);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.dock-tab.active {
+  background: var(--tab-active-bg);
+  color: var(--text-primary);
+  border-bottom-color: var(--tab-active-line);
+}
+
+.dock-actions {
+  display: flex;
+  gap: 2px;
+  padding: 0 3px;
+  flex-shrink: 0;
+}
+
+.tab-act {
+  background: var(--tab-bg);
+  border: 1px solid var(--border-mid);
+  padding: 2px 6px;
+  font-size: 10px;
+  font-weight: 700;
+  font-family: var(--font-mono);
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.tab-act:hover { color: var(--text-primary); border-color: var(--accent); }
+.tab-act.close:hover { color: var(--led-tx); border-color: var(--led-tx); }
+
+.dock-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: auto;
+}
+
+/* --- Custom Widget Dashboard --- */
+.dashboard-view {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--chassis-bg);
+}
+.dashboard-view[hidden] { display: none; }
+
+.dash-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  background: var(--panel-bg);
+  border-bottom: 1px solid var(--border-mid);
+}
+
+.dash-title {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--text-secondary);
+}
+
+.dash-toggles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.dash-toggle-btn {
+  padding: 4px 8px;
+  font-size: 11px;
+  font-weight: 700;
+  background: var(--tab-bg);
+  border: 1px solid var(--border-mid);
+  cursor: pointer;
+}
+.dash-toggle-btn.on {
+  background: var(--tab-active-bg);
+  border-color: var(--accent);
+  color: var(--text-primary);
+}
+
+.dash-grid {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 6px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+  gap: 6px;
+  align-content: start;
+}
+
+.dash-card {
+  display: flex;
+  flex-direction: column;
+  background: var(--panel-bg);
+  border: 1px solid var(--border-mid);
+  min-height: 260px;
+  max-height: 460px;
+  overflow: hidden;
+}
+
+.dash-card-hdr {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 4px 8px;
+  background: var(--tab-bg);
+  border-bottom: 1px solid var(--border-mid);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+}
+
+.dash-card-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: auto;
+}

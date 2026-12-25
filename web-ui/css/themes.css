@@ -1,0 +1,172 @@
+/* ============================================================================
+ * Unified RF Transceiver Console — Hardware Bench Instrument Stylesheet
+ * Three Faceplate Styles (configured ONLY inside SET):
+ *   1. icom     — Icom TFT (Black/Blue, Default)
+ *   2. daylight — Daylight Field (White/Cobalt, anti-glare outdoor/POTA)
+ *   3. night    — Night Ops (Cockpit Red, zero-blue dark-adapted)
+ * ============================================================================ */
+
+:root,
+html[data-style="icom"] {
+  --font-sans: "Liberation Sans", Arial, Helvetica, sans-serif;
+  --font-mono: "Liberation Mono", "DejaVu Sans Mono", Consolas, monospace;
+
+  --chassis-bg: #0b1016;
+  --panel-bg: #111923;
+  --panel-recess: #000000;
+  --border-dark: #05080c;
+  --border-mid: #233447;
+  --border-hi: #3a5675;
+
+  --text-primary: #eef4fa;
+  --text-secondary: #9bb3cb;
+  --text-muted: #6c859e;
+  --vfo-color: #ffffff;
+  --vfo-sub: #8db5da;
+
+  --key-bg: linear-gradient(180deg, #213954 0%, #15283d 100%);
+  --key-bg-hover: linear-gradient(180deg, #2b496b 0%, #1c344f 100%);
+  --key-bg-active: linear-gradient(180deg, #173654 0%, #0f243a 100%);
+  --key-top-bg: #0f1e2e;
+  --key-border-hi: #4b739c;
+  --key-border-lo: #09131e;
+  --key-text: #f0f6fc;
+  --key-legend: #8fb4d8;
+
+  --led-off: #1b2a38;
+  --led-on: #35c5ff;
+  --led-warn: #f0a500;
+  --led-tx: #ff3030;
+  --accent: #38b6ff;
+
+  --tab-bg: #142130;
+  --tab-active-bg: #1e3854;
+  --tab-active-line: #42c2ff;
+  --input-bg: #080d14;
+  --row-alt: #0c131c;
+  --row-hover: #182b40;
+
+  --sem-caller: #52d1ff;
+  --sem-grid: #7ce88c;
+  --sem-snr: #f2c94c;
+  --sem-mycall: #ff6b6b;
+  --sem-tx: #ff8c42;
+
+  --meter-bg: #060b11;
+  --meter-arc: #4a6a8a;
+  --meter-red: #e03c3c;
+  --meter-text: #d6e6f5;
+  --meter-needle: #ff5232;
+  --meter-peak: #38c6ff;
+}
+
+html[data-style="daylight"] {
+  --chassis-bg: #cfd8e3;
+  --panel-bg: #e8eef5;
+  --panel-recess: #ffffff;
+  --border-dark: #8ea0b5;
+  --border-mid: #9fb2c8;
+  --border-hi: #ffffff;
+
+  --text-primary: #0b1624;
+  --text-secondary: #283c54;
+  --text-muted: #506680;
+  --vfo-color: #000000;
+  --vfo-sub: #174480;
+
+  --key-bg: linear-gradient(180deg, #f8fafd 0%, #dce6f2 100%);
+  --key-bg-hover: linear-gradient(180deg, #ffffff 0%, #cddced 100%);
+  --key-bg-active: linear-gradient(180deg, #1b4d8e 0%, #12396b 100%);
+  --key-top-bg: #cfdcef;
+  --key-border-hi: #ffffff;
+  --key-border-lo: #7a93b0;
+  --key-text: #0a1b30;
+  --key-legend: #1a4780;
+
+  --led-off: #b5c4d6;
+  --led-on: #0057cc;
+  --led-warn: #c46d00;
+  --led-tx: #d61c1c;
+  --accent: #0f4fa8;
+
+  --tab-bg: #d4dfec;
+  --tab-active-bg: #ffffff;
+  --tab-active-line: #0f4fa8;
+  --input-bg: #ffffff;
+  --row-alt: #f2f6fa;
+  --row-hover: #dbe7f5;
+
+  --sem-caller: #0b4fa8;
+  --sem-grid: #0e6b2f;
+  --sem-snr: #8a4b00;
+  --sem-mycall: #c41616;
+  --sem-tx: #b83d00;
+
+  --meter-bg: #ffffff;
+  --meter-arc: #243b55;
+  --meter-red: #d41c1c;
+  --meter-text: #0d1d30;
+  --meter-needle: #d91c1c;
+  --meter-peak: #0f4fa8;
+}
+
+html[data-style="daylight"] .bevel-key.active .key-val,
+html[data-style="daylight"] .bevel-key.armed .key-val {
+  color: #ffffff;
+}
+html[data-style="daylight"] .bevel-key.active .key-top,
+html[data-style="daylight"] .bevel-key.armed .key-top {
+  background: #0d2b52;
+  color: #cfe2ff;
+}
+
+html[data-style="night"] {
+  --chassis-bg: #050000;
+  --panel-bg: #120303;
+  --panel-recess: #030000;
+  --border-dark: #000000;
+  --border-mid: #3d0c0c;
+  --border-hi: #661717;
+
+  --text-primary: #ff5447;
+  --text-secondary: #cc3a30;
+  --text-muted: #8a241d;
+  --vfo-color: #ff3b30;
+  --vfo-sub: #c42b23;
+
+  --key-bg: linear-gradient(180deg, #2b0707 0%, #190303 100%);
+  --key-bg-hover: linear-gradient(180deg, #3b0b0b 0%, #240505 100%);
+  --key-bg-active: linear-gradient(180deg, #4f0e0e 0%, #2d0606 100%);
+  --key-top-bg: #160202;
+  --key-border-hi: #6e1a1a;
+  --key-border-lo: #0a0000;
+  --key-text: #ff5e52;
+  --key-legend: #b83228;
+
+  --led-off: #260707;
+  --led-on: #ff9f1c;
+  --led-warn: #ff7b00;
+  --led-tx: #ff2626;
+  --accent: #ff5247;
+
+  --tab-bg: #1a0404;
+  --tab-active-bg: #2e0909;
+  --tab-active-line: #ff4438;
+  --input-bg: #080000;
+  --row-alt: #0f0202;
+  --row-hover: #290707;
+
+  --sem-caller: #ff7a45;
+  --sem-grid: #ffb347;
+  --sem-snr: #e65c4f;
+  --sem-mycall: #ff2e2e;
+  --sem-tx: #ff9f1c;
+
+  --meter-bg: #0a0101;
+  --meter-arc: #7d1b1b;
+  --meter-red: #ff2b2b;
+  --meter-text: #ff574a;
+  --meter-needle: #ff9f1c;
+  --meter-peak: #ffd166;
+}
+

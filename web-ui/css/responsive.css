@@ -1,0 +1,37 @@
+/* --- Compact 800x480 Pi Touchscreen Adjustments --- */
+@media (max-width: 860px) {
+  .top-cluster {
+    grid-template-columns: 1fr 210px auto;
+    gap: 4px;
+    padding: 4px;
+  }
+  .vfo-digits { font-size: 21px; }
+  #smeter-canvas { width: 202px; height: 48px; }
+  .bevel-key { min-height: 40px; min-width: 44px; }
+  .bevel-key.tx-key { min-width: 52px; }
+}
+
+/* --- Portrait Phone Responsive Stack (<= 620px) --- */
+@media (max-width: 620px) {
+  html, body { overflow: auto; }
+  .console-shell { height: auto; min-height: 100dvh; }
+  .top-cluster {
+    grid-template-columns: 1fr;
+    gap: 5px;
+  }
+  .meter-bezel { align-items: center; }
+  #smeter-canvas { width: 100%; max-width: 340px; height: 56px; }
+  .action-cluster { justify-content: space-between; }
+  .workspace {
+    flex-direction: column;
+    overflow: visible;
+  }
+  .ide-dock {
+    min-width: 0;
+    width: 100%;
+    flex: none !important;
+    min-height: 320px;
+  }
+  .dock-splitter { display: none !important; }
+  .dash-grid { grid-template-columns: 1fr; }
+}
