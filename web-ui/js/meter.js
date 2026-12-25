@@ -10,14 +10,20 @@ export class AnalogMeter {
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d');
     this.mode = 'rx'; // 'rx' | 'tx' | 'voip'
+    this.agc = 'SLOW';
     this.targetNorm = 0.25;
     this.needleNorm = 0.25;
-    this.velocity = 0;
     this.peakNorm = 0.25;
     this.peakHoldFrames = 0;
     this.swrVal = 1.0;
     this.fwdWatts = 0.0;
+    this._cw = 0;
+    this._ch = 0;
     this.rafId = null;
+  }
+
+  setAgc(agc) {
+    this.agc = agc || 'SLOW';
   }
 
   setReading({ tx, voip, sUnits, sOverDb, fwdWatts, vswr, voipDbfs }) {
@@ -46,20 +52,23 @@ export class AnalogMeter {
   start() {
     if (this.rafId) return;
     const tick = () => {
-      // Damped spring-mass ballistics
-      const stiffness = 0.22;
-      const damping = 0.68;
-      const force = (this.targetNorm - this.needleNorm) * stiffness;
-      this.velocity = (this.velocity + force) * damping;
-      this.needleNorm = Math.max(0, Math.min(1.03, this.needleNorm + this.velocity));
+      // Critically-damped AGC attack/release ballistics (zero spring overshoot/bounce)
+      const rising = this.targetNorm >= this.needleNorm;
+      const alpha = rising
+        ? 0.24
+        : (this.agc === 'FAST' ? 0.14 : (this.agc === 'SLOW' ? 0.035 : (this.agc === 'OFF' ? 0.22 : 0.075)));
+      this.needleNorm += (this.targetNorm - this.needleNorm) * alpha;
+      if (Math.abs(this.targetNorm - this.needleNorm) < 0.0005) {
+        this.needleNorm = this.targetNorm;
+      }
 
       if (this.needleNorm >= this.peakNorm) {
         this.peakNorm = this.needleNorm;
-        this.peakHoldFrames = 36;
+        this.peakHoldFrames = 42;
       } else if (this.peakHoldFrames > 0) {
         this.peakHoldFrames--;
       } else {
-        this.peakNorm = Math.max(this.needleNorm, this.peakNorm - 0.008);
+        this.peakNorm = Math.max(this.needleNorm, this.peakNorm - 0.004);
       }
 
       this.draw();
@@ -83,16 +92,21 @@ export class AnalogMeter {
   draw() {
     const canvas = this.canvas;
     const ctx = this.ctx;
-    const dpr = window.devicePixelRatio || 1;
-    const w = canvas.clientWidth || 258;
-    const h = canvas.clientHeight || 54;
-    if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
-      canvas.width = Math.round(w * dpr);
-      canvas.height = Math.round(h * dpr);
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const box = canvas.parentElement;
+    const rawW = (box ? box.clientWidth : canvas.clientWidth) || 258;
+    const rawH = (box ? box.clientHeight : canvas.clientHeight) || 54;
+    if (Math.abs(rawW - this._cw) > 1 || Math.abs(rawH - this._ch) > 1 || !this._cw) {
+      this._cw = rawW;
+      this._ch = rawH;
+      canvas.width = Math.round(rawW * dpr);
+      canvas.height = Math.round(rawH * dpr);
     }
+    const w = this._cw;
+    const h = this._ch;
 
     ctx.save();
-    ctx.scale(dpr, dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
     const bg = this._themeColor('--meter-bg', '#060b11');
     const arcCol = this._themeColor('--meter-arc', '#4a6a8a');

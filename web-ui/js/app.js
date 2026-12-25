@@ -144,6 +144,7 @@ class ConsoleApp {
   }
 
   _renderAll() {
+    this.meter.setAgc(this.state.agc);
     this.topBar.render(this.state, this.rigId);
     this.panPanel.render(this.state);
     this._renderDecks();

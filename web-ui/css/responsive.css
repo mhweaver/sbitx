@@ -6,7 +6,7 @@
     padding: 4px;
   }
   .vfo-digits { font-size: 21px; }
-  #smeter-canvas { width: 202px; height: 48px; }
+  .meter-canvas-box { width: 202px; height: 48px; }
   .bevel-key { min-height: 40px; min-width: 44px; }
   .bevel-key.tx-key { min-width: 52px; }
 }
@@ -19,8 +19,8 @@
     grid-template-columns: 1fr;
     gap: 5px;
   }
-  .meter-bezel { align-items: center; }
-  #smeter-canvas { width: 100%; max-width: 340px; height: 56px; }
+  .meter-bezel { align-items: stretch; }
+  .meter-canvas-box { width: 100%; height: 56px; }
   .action-cluster { justify-content: space-between; }
   .workspace {
     flex-direction: column;
@@ -32,6 +32,7 @@
     flex: none !important;
     min-height: 320px;
   }
+  .pan-stage { height: 240px; min-height: 240px; }
   .dock-splitter { display: none !important; }
   .dash-grid { grid-template-columns: 1fr; }
 }

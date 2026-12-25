@@ -173,21 +173,35 @@ html[data-style="daylight"] .hw-flag.on { color: #ffffff; }
   display: flex;
   flex-direction: column;
   justify-content: space-between;
+  min-width: 0;
+}
+
+.meter-canvas-box {
+  position: relative;
+  width: 258px;
+  height: 54px;
+  overflow: hidden;
+  flex-shrink: 0;
 }
 
 #smeter-canvas {
+  position: absolute;
+  inset: 0;
   display: block;
-  width: 258px;
-  height: 54px;
+  width: 100%;
+  height: 100%;
 }
 
 .meter-footer {
   display: flex;
   justify-content: space-between;
+  gap: 6px;
   font-family: var(--font-mono);
   font-size: 10px;
   color: var(--text-secondary);
   padding: 0 3px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 /* Action Cluster: Dock Toggle + TUNE/TX */

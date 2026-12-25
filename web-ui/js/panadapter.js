@@ -70,6 +70,7 @@ export class PanadapterView {
     this.onTuneDeltaHz = onTuneDeltaHz;
 
     this.lastFrame = null;
+    this.smoothBins = null;
     this.state = {
       freq_hz: 14074000,
       mode: 'FT8',
@@ -84,14 +85,16 @@ export class PanadapterView {
     this.dbMin = -120;
     this.dbMax = -40;
 
-    // Offscreen rolling waterfall image
+    // Offscreen rolling waterfall ImageData shifted via copyWithin (zero GPU self-drawImage race)
     this.wfW = 640;
-    this.wfH = 220;
+    this.wfH = 200;
     this.wfOff = document.createElement('canvas');
     this.wfOff.width = this.wfW;
     this.wfOff.height = this.wfH;
     this.wfOffCtx = this.wfOff.getContext('2d');
-    this.wfRowImg = this.wfOffCtx.createImageData(this.wfW, 1);
+    this.wfImg = this.wfOffCtx.createImageData(this.wfW, this.wfH);
+    for (let i = 3; i < this.wfImg.data.length; i += 4) this.wfImg.data[i] = 255;
+    this._dims = { sw: 0, sh: 0, rw: 0, rh: 0, ww: 0, wh: 0 };
 
     this._bindClick(specCanvas);
     this._bindClick(wfCanvas);
@@ -130,6 +133,13 @@ export class PanadapterView {
   }
 
   pushFrame(frame) {
+    if (!this.smoothBins || this.smoothBins.length !== frame.count || (this.lastFrame && this.lastFrame.vfoHz !== frame.vfoHz)) {
+      this.smoothBins = new Float32Array(frame.bins);
+    } else {
+      for (let i = 0; i < frame.count; i++) {
+        this.smoothBins[i] = this.smoothBins[i] * 0.52 + frame.bins[i] * 0.48;
+      }
+    }
     this.lastFrame = frame;
     this._appendWaterfallRow(frame);
     this.renderSpectrumAndRuler();
@@ -143,8 +153,23 @@ export class PanadapterView {
     const fIdx = (targetHz - frame.firstHz) / frame.binStepHz;
     const idx = Math.round(fIdx);
     if (idx < 0 || idx >= frame.count) return this.dbMin;
+    const src = (this.smoothBins && this.smoothBins.length === frame.count) ? this.smoothBins : frame.bins;
     // Map panadapter_fft dB range (typically -35..+55) onto calibrated -120..-40 dBm display scale
-    return frame.bins[idx] - 92.0;
+    return src[idx] - 92.0;
+  }
+
+  _syncCanvasSize(canvas, keyW, keyH, fallbackW, fallbackH) {
+    const parent = canvas.parentElement;
+    const w = Math.floor((parent ? parent.clientWidth : canvas.clientWidth) || fallbackW);
+    const h = Math.floor((parent ? parent.clientHeight : canvas.clientHeight) || fallbackH);
+    if (w < 10 || h < 10) return [0, 0];
+    if (Math.abs(w - this._dims[keyW]) > 1 || Math.abs(h - this._dims[keyH]) > 1 || !this._dims[keyW]) {
+      this._dims[keyW] = w;
+      this._dims[keyH] = h;
+      canvas.width = w;
+      canvas.height = h;
+    }
+    return [this._dims[keyW], this._dims[keyH]];
   }
 
   _appendWaterfallRow(frame) {
@@ -152,10 +177,10 @@ export class PanadapterView {
     const h = this.wfH;
     const lut = PALETTES[this._activePaletteKey()] || PALETTES.icom;
 
-    // Scroll existing waterfall down by 1 px
-    this.wfOffCtx.drawImage(this.wfOff, 0, 0, w, h - 1, 0, 1, w, h - 1);
+    const rowBytes = w * 4;
+    const data = this.wfImg.data;
+    data.copyWithin(rowBytes, 0, rowBytes * (h - 1));
 
-    const data = this.wfRowImg.data;
     for (let x = 0; x < w; x++) {
       const dbm = this._binDbAtScreenX(frame, x / (w - 1));
       const norm = Math.max(0, Math.min(1, (dbm - this.dbMin) / (this.dbMax - this.dbMin)));
@@ -165,18 +190,12 @@ export class PanadapterView {
       data[x * 4 + 2] = lut[ci + 2];
       data[x * 4 + 3] = 255;
     }
-    this.wfOffCtx.putImageData(this.wfRowImg, 0, 0);
+    this.wfOffCtx.putImageData(this.wfImg, 0, 0);
   }
 
   _blitWaterfall() {
-    const c = this.wfCanvas;
-    const w = c.clientWidth || 400;
-    const h = c.clientHeight || 120;
+    const [w, h] = this._syncCanvasSize(this.wfCanvas, 'ww', 'wh', 400, 120);
     if (w < 10 || h < 10) return;
-    if (c.width !== w || c.height !== h) {
-      c.width = w;
-      c.height = h;
-    }
     this.wfCtx.drawImage(this.wfOff, 0, 0, this.wfW, this.wfH, 0, 0, w, h);
 
     // Draw center carrier line + passband bounds on waterfall
@@ -238,15 +257,9 @@ export class PanadapterView {
   }
 
   _renderSpectrum(style) {
-    const c = this.specCanvas;
     const ctx = this.specCtx;
-    const w = c.clientWidth || 400;
-    const h = c.clientHeight || 120;
+    const [w, h] = this._syncCanvasSize(this.specCanvas, 'sw', 'sh', 400, 120);
     if (w < 10 || h < 10) return;
-    if (c.width !== w || c.height !== h) {
-      c.width = w;
-      c.height = h;
-    }
 
     const bg = style === 'daylight' ? '#ffffff' : (style === 'night' ? '#040000' : '#000000');
     const gridCol = style === 'daylight' ? '#d4dfec' : (style === 'night' ? '#360a0a' : '#182a3d');
@@ -324,15 +337,9 @@ export class PanadapterView {
   }
 
   _renderRuler(style) {
-    const c = this.rulerCanvas;
     const ctx = this.rulerCtx;
-    const w = c.clientWidth || 400;
-    const h = c.clientHeight || 22;
+    const [w, h] = this._syncCanvasSize(this.rulerCanvas, 'rw', 'rh', 400, 22);
     if (w < 10 || h < 10) return;
-    if (c.width !== w || c.height !== h) {
-      c.width = w;
-      c.height = h;
-    }
 
     const bg = style === 'daylight' ? '#dce6f2' : (style === 'night' ? '#1c0404' : '#111c28');
     const txt = style === 'daylight' ? '#0b1b30' : (style === 'night' ? '#ff5447' : '#a8c6e0');
