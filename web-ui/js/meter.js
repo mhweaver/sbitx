@@ -118,10 +118,11 @@ export class AnalogMeter {
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, w, h);
 
-    // Sweeping arc geometry (pivot below visible bottom edge)
+    // Sweeping arc geometry (scales cleanly down to compact 126x34 inline mobile bezel)
+    const compact = w < 160;
     const cx = w * 0.5;
-    const cy = h + Math.max(66, w * 0.34);
-    const radius = cy - 14;
+    const cy = h + (compact ? Math.max(46, w * 0.42) : Math.max(62, w * 0.34));
+    const radius = cy - (compact ? 11 : 13);
     const startAngle = -Math.PI * 0.5 - 0.56;
     const endAngle = -Math.PI * 0.5 + 0.56;
     const normToAngle = (n) => startAngle + n * (endAngle - startAngle);
@@ -134,36 +135,36 @@ export class AnalogMeter {
     ctx.stroke();
 
     ctx.strokeStyle = redCol;
-    ctx.lineWidth = 2.2;
+    ctx.lineWidth = 2.0;
     ctx.beginPath();
     ctx.arc(cx, cy, radius, normToAngle(0.60), normToAngle(1.0));
     ctx.stroke();
 
-    ctx.font = 'bold 9px "Liberation Mono", monospace';
+    ctx.font = compact ? 'bold 8px "Liberation Mono", monospace' : 'bold 9px "Liberation Mono", monospace';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'bottom';
 
     if (this.mode === 'rx') {
-      // Odd labelled ticks: 1 3 5 7 9 +20 +40; unlabelled even minor ticks: 2 4 6 8 +10 +30
+      // Odd labelled ticks: 1 3 5 7 9 +20 +40; unlabelled even minor ticks (thinner labels on compact mobile)
       const ticks = [
         { n: 0.000, label: '1',   major: true,  red: false },
         { n: 0.075, label: '',    major: false, red: false },
-        { n: 0.150, label: '3',   major: true,  red: false },
+        { n: 0.150, label: compact ? '' : '3', major: !compact, red: false },
         { n: 0.225, label: '',    major: false, red: false },
         { n: 0.300, label: '5',   major: true,  red: false },
         { n: 0.375, label: '',    major: false, red: false },
-        { n: 0.450, label: '7',   major: true,  red: false },
+        { n: 0.450, label: compact ? '' : '7', major: !compact, red: false },
         { n: 0.525, label: '',    major: false, red: false },
         { n: 0.600, label: '9',   major: true,  red: false },
         { n: 0.700, label: '',    major: false, red: true },
         { n: 0.800, label: '+20', major: true,  red: true },
         { n: 0.900, label: '',    major: false, red: true },
-        { n: 1.000, label: '+40', major: true,  red: true },
+        { n: 1.000, label: compact ? '' : '+40', major: true, red: true },
       ];
       this._drawTicks(ctx, cx, cy, radius, normToAngle, ticks, arcCol, redCol, txtCol);
       ctx.fillStyle = txtCol;
       ctx.textAlign = 'left';
-      ctx.fillText('S', 5, h - 3);
+      ctx.fillText('S', 4, h - 2);
     } else if (this.mode === 'tx') {
       const ticks = [
         { n: 0.00, label: '0',   major: true,  red: false },

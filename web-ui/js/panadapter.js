@@ -1,9 +1,13 @@
 /**
  * Native Panadapter & Waterfall Renderer (Canvas)
- * Renders directly from the daemon's native 0x01 panadapter_fft_frame stream
- * (preserving native first_hz, bin_step_hz, fft_bins, count without fixed resampling).
- * Includes -40 to -120 dBm graticule, passband shade, click-to-tune,
- * draggable frequency-ruler divider, and 3 faceplate-matched waterfall palettes.
+ * - Renders directly from the daemon's native 0x01 panadapter_fft_frame stream
+ *   (preserving native first_hz, bin_step_hz, fft_bins, count without fixed resampling).
+ * - Smooth touch & mouse gestures:
+ *     * Drag horizontally -> smoothly pan viewport (centerHz) with 1:1 tracking
+ *     * Quick tap (< 6px drag) -> tune VFO A to tapped frequency
+ *     * Double-tap -> re-center viewport on VFO A (centerHz = 0)
+ *     * Mouse wheel / two-finger pinch -> smooth continuous zoom (2 kHz .. 48 kHz)
+ * - Uses TypedArray.copyWithin for zero-flicker rolling waterfall + EMA spectrum persistence.
  */
 
 function buildPalette(kind) {
@@ -26,7 +30,6 @@ function buildPalette(kind) {
         [1.00, 255, 200,  55],
       ]
     : [
-        // Icom TFT: pure black -> deep blue -> cyan -> yellow -> red
         [0.00,   0,   0,   0],
         [0.30,   6,  38, 118],
         [0.58,   0, 188, 224],
@@ -60,7 +63,7 @@ const PALETTES = {
 };
 
 export class PanadapterView {
-  constructor({ specCanvas, rulerCanvas, wfCanvas, onTuneDeltaHz }) {
+  constructor({ specCanvas, rulerCanvas, wfCanvas, onTuneDeltaHz, onViewportChange }) {
     this.specCanvas = specCanvas;
     this.rulerCanvas = rulerCanvas;
     this.wfCanvas = wfCanvas;
@@ -68,6 +71,7 @@ export class PanadapterView {
     this.rulerCtx = rulerCanvas.getContext('2d');
     this.wfCtx = wfCanvas.getContext('2d');
     this.onTuneDeltaHz = onTuneDeltaHz;
+    this.onViewportChange = onViewportChange;
 
     this.lastFrame = null;
     this.smoothBins = null;
@@ -76,12 +80,16 @@ export class PanadapterView {
       mode: 'FT8',
       bw_low_hz: 200,
       bw_high_hz: 3000,
+      rit_on: false,
+      rit_hz: 0,
+      notch_on: false,
+      notch_hz: 1000,
       tx: false,
       tx_pitch_hz: 1500,
     };
     this.spanHz = 25000;
     this.centerHz = 0;
-    this.paletteMode = 'auto'; // 'auto' | 'icom' | 'daylight' | 'night'
+    this.paletteMode = 'auto';
     this.dbMin = -120;
     this.dbMax = -40;
 
@@ -96,19 +104,153 @@ export class PanadapterView {
     for (let i = 3; i < this.wfImg.data.length; i += 4) this.wfImg.data[i] = 255;
     this._dims = { sw: 0, sh: 0, rw: 0, rh: 0, ww: 0, wh: 0 };
 
-    this._bindClick(specCanvas);
-    this._bindClick(wfCanvas);
+    // Track the viewport span/center that the offscreen waterfall currently represents
+    this._wfSpanHz = this.spanHz;
+    this._wfCenterHz = this.centerHz;
+    this._lastTapTime = 0;
+    this._cfgTimer = null;
+
+    this._bindInteractions(specCanvas);
+    this._bindInteractions(wfCanvas);
   }
 
-  _bindClick(canvas) {
-    canvas.addEventListener('click', (ev) => {
-      if (!this.onTuneDeltaHz) return;
+  _clampViewport(spanHz, centerHz) {
+    const s = Math.max(2000, Math.min(48000, Math.round(spanHz / 100) * 100));
+    const maxC = Math.max(0, 24000 - s / 2);
+    const c = Math.max(-maxC, Math.min(maxC, Math.round(centerHz)));
+    return [s, c];
+  }
+
+  _emitViewport(immediate = false) {
+    if (!this.onViewportChange) return;
+    if (immediate) {
+      clearTimeout(this._cfgTimer);
+      this.onViewportChange(this.spanHz, this.centerHz, true);
+      return;
+    }
+    this.onViewportChange(this.spanHz, this.centerHz, false);
+    clearTimeout(this._cfgTimer);
+    this._cfgTimer = setTimeout(() => {
+      this.onViewportChange(this.spanHz, this.centerHz, true);
+    }, 80);
+  }
+
+  _bindInteractions(canvas) {
+    const pointers = new Map();
+    let dragStartX = 0;
+    let dragStartCenter = 0;
+    let dragged = false;
+    let pinchStartDist = 0;
+    let pinchStartSpan = this.spanHz;
+    let pinchStartCenter = this.centerHz;
+    let pinchAnchorHz = 0;
+
+    canvas.addEventListener('pointerdown', (ev) => {
+      ev.preventDefault();
+      canvas.setPointerCapture(ev.pointerId);
+      pointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+
+      if (pointers.size === 1) {
+        dragStartX = ev.clientX;
+        dragStartCenter = this.centerHz;
+        dragged = false;
+      } else if (pointers.size === 2) {
+        const [p1, p2] = Array.from(pointers.values());
+        pinchStartDist = Math.max(10, Math.hypot(p2.x - p1.x, p2.y - p1.y));
+        pinchStartSpan = this.spanHz;
+        pinchStartCenter = this.centerHz;
+        const rect = canvas.getBoundingClientRect();
+        const midFrac = rect.width > 0 ? (((p1.x + p2.x) * 0.5 - rect.left) / rect.width) : 0.5;
+        pinchAnchorHz = this.centerHz + (midFrac - 0.5) * this.spanHz;
+        dragged = true;
+      }
+    });
+
+    canvas.addEventListener('pointermove', (ev) => {
+      if (!pointers.has(ev.pointerId)) return;
+      pointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+      const rect = canvas.getBoundingClientRect();
+      if (rect.width <= 0) return;
+
+      if (pointers.size === 2 && pinchStartDist > 0) {
+        const [p1, p2] = Array.from(pointers.values());
+        const dist = Math.max(10, Math.hypot(p2.x - p1.x, p2.y - p1.y));
+        const scale = pinchStartDist / dist;
+        const nextSpan = pinchStartSpan * scale;
+        const midFrac = ((p1.x + p2.x) * 0.5 - rect.left) / rect.width;
+        const nextCenter = pinchAnchorHz - (midFrac - 0.5) * nextSpan;
+        const [cs, cc] = this._clampViewport(nextSpan, nextCenter);
+        this.spanHz = cs;
+        this.centerHz = cc;
+        this.renderSpectrumAndRuler();
+        this._emitViewport(false);
+        return;
+      }
+
+      if (pointers.size === 1) {
+        const dx = ev.clientX - dragStartX;
+        if (Math.abs(dx) > 6) dragged = true;
+        if (dragged) {
+          // Drag right moves spectrum right -> centerHz decreases
+          const deltaHz = -(dx / rect.width) * this.spanHz;
+          const [cs, cc] = this._clampViewport(this.spanHz, dragStartCenter + deltaHz);
+          this.spanHz = cs;
+          this.centerHz = cc;
+          this.renderSpectrumAndRuler();
+          this._emitViewport(false);
+        }
+      }
+    });
+
+    const endPointer = (ev) => {
+      if (!pointers.has(ev.pointerId)) return;
+      const wasSingle = pointers.size === 1;
+      pointers.delete(ev.pointerId);
+
+      if (wasSingle && !dragged) {
+        const now = performance.now();
+        if (now - this._lastTapTime < 300) {
+          // Double-tap re-centers viewport on VFO A
+          this._lastTapTime = 0;
+          this.centerHz = 0;
+          this.renderSpectrumAndRuler();
+          this._emitViewport(true);
+        } else {
+          this._lastTapTime = now;
+          if (this.onTuneDeltaHz) {
+            const rect = canvas.getBoundingClientRect();
+            if (rect.width > 0) {
+              const frac = (ev.clientX - rect.left) / rect.width;
+              const offsetHz = this.centerHz + (frac - 0.5) * this.spanHz;
+              this.onTuneDeltaHz(Math.round(offsetHz));
+            }
+          }
+        }
+      } else if (dragged && pointers.size === 0) {
+        this._emitViewport(true);
+      }
+      if (pointers.size < 2) pinchStartDist = 0;
+    };
+
+    canvas.addEventListener('pointerup', endPointer);
+    canvas.addEventListener('pointercancel', endPointer);
+
+    // Smooth mouse-wheel zoom anchored under cursor
+    canvas.addEventListener('wheel', (ev) => {
+      ev.preventDefault();
       const rect = canvas.getBoundingClientRect();
       if (rect.width <= 0) return;
       const frac = (ev.clientX - rect.left) / rect.width;
-      const offsetHz = this.centerHz + (frac - 0.5) * this.spanHz;
-      this.onTuneDeltaHz(Math.round(offsetHz));
-    });
+      const cursorHz = this.centerHz + (frac - 0.5) * this.spanHz;
+      const factor = ev.deltaY < 0 ? 0.82 : 1.22;
+      const nextSpan = this.spanHz * factor;
+      const nextCenter = cursorHz - (frac - 0.5) * nextSpan;
+      const [cs, cc] = this._clampViewport(nextSpan, nextCenter);
+      this.spanHz = cs;
+      this.centerHz = cc;
+      this.renderSpectrumAndRuler();
+      this._emitViewport(false);
+    }, { passive: false });
   }
 
   setState(st) {
@@ -117,8 +259,9 @@ export class PanadapterView {
   }
 
   setViewport(spanHz, centerHz) {
-    this.spanHz = spanHz;
-    this.centerHz = centerHz;
+    const [cs, cc] = this._clampViewport(spanHz, centerHz);
+    this.spanHz = cs;
+    this.centerHz = cc;
     this.renderSpectrumAndRuler();
   }
 
@@ -143,19 +286,19 @@ export class PanadapterView {
     this.lastFrame = frame;
     this._appendWaterfallRow(frame);
     this.renderSpectrumAndRuler();
-    this._blitWaterfall();
   }
 
-  _binDbAtScreenX(frame, fracX) {
-    // Frame spans [minHz, maxHz] where bins[i] is at firstHz + i * binStepHz
-    const targetHz = this.centerHz + (fracX - 0.5) * this.spanHz;
+  _binDbAtHz(frame, targetHz) {
     if (!frame || frame.count < 2 || frame.binStepHz === 0) return this.dbMin;
     const fIdx = (targetHz - frame.firstHz) / frame.binStepHz;
     const idx = Math.round(fIdx);
     if (idx < 0 || idx >= frame.count) return this.dbMin;
     const src = (this.smoothBins && this.smoothBins.length === frame.count) ? this.smoothBins : frame.bins;
-    // Map panadapter_fft dB range (typically -35..+55) onto calibrated -120..-40 dBm display scale
     return src[idx] - 92.0;
+  }
+
+  _binDbAtScreenX(frame, fracX) {
+    return this._binDbAtHz(frame, this.centerHz + (fracX - 0.5) * this.spanHz);
   }
 
   _syncCanvasSize(canvas, keyW, keyH, fallbackW, fallbackH) {
@@ -177,12 +320,15 @@ export class PanadapterView {
     const h = this.wfH;
     const lut = PALETTES[this._activePaletteKey()] || PALETTES.icom;
 
+    // Always store full 48 kHz (-24k..+24k) in the offscreen waterfall history
+    // so dragging & pinching zooms/pans existing waterfall history with ZERO smear or blanking!
     const rowBytes = w * 4;
     const data = this.wfImg.data;
     data.copyWithin(rowBytes, 0, rowBytes * (h - 1));
 
     for (let x = 0; x < w; x++) {
-      const dbm = this._binDbAtScreenX(frame, x / (w - 1));
+      const hz = -24000 + (x / (w - 1)) * 48000;
+      const dbm = this._binDbAtHz(frame, hz);
       const norm = Math.max(0, Math.min(1, (dbm - this.dbMin) / (this.dbMax - this.dbMin)));
       const ci = Math.min(255, Math.max(0, Math.round(norm * 255))) * 4;
       data[x * 4 + 0] = lut[ci + 0];
@@ -196,9 +342,15 @@ export class PanadapterView {
   _blitWaterfall() {
     const [w, h] = this._syncCanvasSize(this.wfCanvas, 'ww', 'wh', 400, 120);
     if (w < 10 || h < 10) return;
-    this.wfCtx.drawImage(this.wfOff, 0, 0, this.wfW, this.wfH, 0, 0, w, h);
 
-    // Draw center carrier line + passband bounds on waterfall
+    // Crop the visible [centerHz - spanHz/2 .. centerHz + spanHz/2] slice out of the 48 kHz history!
+    const leftHz = this.centerHz - this.spanHz / 2;
+    const sx = Math.max(0, ((leftHz + 24000) / 48000) * this.wfW);
+    const sw = Math.max(2, Math.min(this.wfW - sx, (this.spanHz / 48000) * this.wfW));
+
+    this.wfCtx.fillStyle = '#000000';
+    this.wfCtx.fillRect(0, 0, w, h);
+    this.wfCtx.drawImage(this.wfOff, sx, 0, sw, this.wfH, 0, 0, w, h);
     this._drawPassbandOverlay(this.wfCtx, w, h, 0.14);
   }
 
@@ -274,7 +426,6 @@ export class PanadapterView {
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, w, h);
 
-    // Calibrated -40 to -120 dBm horizontal graticule (every 20 dBm)
     ctx.font = '10px "Liberation Mono", monospace';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
@@ -290,8 +441,7 @@ export class PanadapterView {
       ctx.fillText(`${db}`, 4, y - 5);
     }
 
-    // Vertical frequency grid lines
-    const stepHz = this.spanHz <= 6000 ? 1000 : (this.spanHz <= 15000 ? 2000 : 5000);
+    const stepHz = this.spanHz <= 4000 ? 500 : (this.spanHz <= 10000 ? 1000 : (this.spanHz <= 20000 ? 2000 : 5000));
     const startRf = this.state.freq_hz + this.centerHz - this.spanHz / 2;
     const endRf = startRf + this.spanHz;
     const firstTick = Math.ceil(startRf / stepHz) * stepHz;
@@ -306,7 +456,6 @@ export class PanadapterView {
 
     this._drawPassbandOverlay(ctx, w, h, 0.16);
 
-    // Draw native FFT spectrum trace
     if (this.lastFrame && this.lastFrame.count > 1) {
       ctx.beginPath();
       for (let x = 0; x < w; x++) {
@@ -326,7 +475,6 @@ export class PanadapterView {
       ctx.fillStyle = fillCol;
       ctx.fill();
 
-      // Native FFT resolution badge (proves zero arbitrary resampling!)
       ctx.fillStyle = lblCol;
       ctx.textAlign = 'right';
       ctx.fillText(
@@ -348,7 +496,7 @@ export class PanadapterView {
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, w, h);
 
-    const stepHz = this.spanHz <= 6000 ? 1000 : (this.spanHz <= 15000 ? 2000 : 5000);
+    const stepHz = this.spanHz <= 4000 ? 500 : (this.spanHz <= 10000 ? 1000 : (this.spanHz <= 20000 ? 2000 : 5000));
     const startRf = this.state.freq_hz + this.centerHz - this.spanHz / 2;
     const endRf = startRf + this.spanHz;
     const firstTick = Math.ceil(startRf / stepHz) * stepHz;

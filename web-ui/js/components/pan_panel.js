@@ -1,11 +1,11 @@
-/* PAN panel component: panadapter toolbar, span/center controls, SPOTS bar,
- * RX AUD toggle, draggable spectrum/waterfall divider, and PanadapterView wrapper.
+/* PAN panel component: panadapter toolbar, smooth span/zoom slider + buttons,
+ * SPOTS bar, RX AUD toggle, draggable divider, and PanadapterView wrapper.
  */
 
 import { PanadapterView } from '../panadapter.js';
 import { BAND_SPOTS } from '../state.js';
 
-const PAN_SPANS = [5000, 10000, 15000, 25000, 36000, 48000];
+const PAN_SPANS = [3000, 5000, 10000, 15000, 25000, 36000, 48000];
 
 export class PanPanelComponent {
   constructor({ root, client, getState }) {
@@ -30,12 +30,13 @@ export class PanPanelComponent {
             <span id="pan-tx-flag" class="hw-flag">RX</span>
           </div>
           <div class="pan-tb-group">
-            <button id="pan-left" class="mini-btn" type="button">&lt;</button>
-            <button id="pan-ctr" class="mini-btn" type="button">CTR</button>
-            <button id="pan-right" class="mini-btn" type="button">&gt;</button>
-            <button id="pan-zoom-out" class="mini-btn" type="button">-</button>
+            <button id="pan-left" class="mini-btn" type="button" title="Pan left">&lt;</button>
+            <button id="pan-ctr" class="mini-btn" type="button" title="Center on VFO A (or double-tap)">CTR</button>
+            <button id="pan-right" class="mini-btn" type="button" title="Pan right">&gt;</button>
+            <button id="pan-zoom-out" class="mini-btn" type="button" title="Zoom out (wider span)">-</button>
+            <input id="pan-zoom-slider" class="pan-zoom-slider" type="range" min="2" max="48" step="1" value="25" title="Span zoom (kHz)" aria-label="Panadapter Span kHz" />
             <span id="pan-span-lbl">25k</span>
-            <button id="pan-zoom-in" class="mini-btn" type="button">+</button>
+            <button id="pan-zoom-in" class="mini-btn" type="button" title="Zoom in (narrower span)">+</button>
             <button id="pan-spots-btn" class="mini-btn" type="button">SPOTS</button>
             <button id="pan-audio-btn" class="mini-btn" type="button">RX AUD</button>
           </div>
@@ -67,6 +68,12 @@ export class PanPanelComponent {
       spotsBar.appendChild(b);
     }
 
+    const slider = this.root.querySelector('#pan-zoom-slider');
+    slider.addEventListener('input', () => {
+      this.spanHz = Number(slider.value) * 1000;
+      this.configureStream();
+    });
+
     this.root.querySelector('#pan-zoom-in').addEventListener('click', () => {
       const idx = PAN_SPANS.findIndex((s) => s >= this.spanHz);
       this.spanHz = PAN_SPANS[Math.max(0, (idx < 0 ? PAN_SPANS.length - 1 : idx) - 1)];
@@ -78,11 +85,11 @@ export class PanPanelComponent {
       this.configureStream();
     });
     this.root.querySelector('#pan-left').addEventListener('click', () => {
-      this.centerHz = Math.max(-18000, this.centerHz - Math.round(this.spanHz / 4));
+      this.centerHz = Math.max(-22000, this.centerHz - Math.round(this.spanHz / 4));
       this.configureStream();
     });
     this.root.querySelector('#pan-right').addEventListener('click', () => {
-      this.centerHz = Math.min(18000, this.centerHz + Math.round(this.spanHz / 4));
+      this.centerHz = Math.min(22000, this.centerHz + Math.round(this.spanHz / 4));
       this.configureStream();
     });
     this.root.querySelector('#pan-ctr').addEventListener('click', () => {
@@ -128,12 +135,25 @@ export class PanPanelComponent {
         const nextF = Math.max(500000, Math.round((cur + deltaHz) / 10) * 10);
         this.client.send('rig.set', { freq_hz: nextF });
       },
+      onViewportChange: (spanHz, centerHz, commit) => {
+        this.spanHz = spanHz;
+        this.centerHz = centerHz;
+        this._syncToolbar();
+        if (commit) this._sendPanConfigure();
+      },
     });
   }
 
-  configureStream(defaultWidthPx) {
-    this.root.querySelector('#pan-span-lbl').textContent = `${Math.round(this.spanHz / 1000)}k`;
-    if (this.view) this.view.setViewport(this.spanHz, this.centerHz);
+  _syncToolbar() {
+    const khz = Math.round(this.spanHz / 1000);
+    this.root.querySelector('#pan-span-lbl').textContent = `${khz}k`;
+    const slider = this.root.querySelector('#pan-zoom-slider');
+    if (slider) slider.value = String(Math.max(2, Math.min(48, khz)));
+    const ctr = this.root.querySelector('#pan-ctr');
+    if (ctr) ctr.classList.toggle('on', Math.abs(this.centerHz) > 50);
+  }
+
+  _sendPanConfigure(defaultWidthPx) {
     const widthPx = defaultWidthPx || Math.min(2048, Math.max(480, this.root.clientWidth || 800));
     this.client.send('pan.configure', {
       enabled: true,
@@ -143,6 +163,12 @@ export class PanPanelComponent {
       max_bins: 0,
       refresh_ms: 50,
     });
+  }
+
+  configureStream(defaultWidthPx) {
+    if (this.view) this.view.setViewport(this.spanHz, this.centerHz);
+    this._syncToolbar();
+    this._sendPanConfigure(defaultWidthPx);
   }
 
   pushFrame(frame) {
