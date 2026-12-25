@@ -280,7 +280,7 @@ export class PanadapterView {
       this.smoothBins = new Float32Array(frame.bins);
     } else {
       for (let i = 0; i < frame.count; i++) {
-        this.smoothBins[i] = this.smoothBins[i] * 0.52 + frame.bins[i] * 0.48;
+        this.smoothBins[i] = this.smoothBins[i] * 0.62 + frame.bins[i] * 0.38;
       }
     }
     this.lastFrame = frame;
@@ -291,10 +291,13 @@ export class PanadapterView {
   _binDbAtHz(frame, targetHz) {
     if (!frame || frame.count < 2 || frame.binStepHz === 0) return this.dbMin;
     const fIdx = (targetHz - frame.firstHz) / frame.binStepHz;
-    const idx = Math.round(fIdx);
-    if (idx < 0 || idx >= frame.count) return this.dbMin;
+    if (fIdx < 0 || fIdx > frame.count - 1) return this.dbMin;
+    const i0 = Math.floor(fIdx);
+    const i1 = Math.min(frame.count - 1, i0 + 1);
+    const frac = fIdx - i0;
     const src = (this.smoothBins && this.smoothBins.length === frame.count) ? this.smoothBins : frame.bins;
-    return src[idx] - 92.0;
+    const val = src[i0] + (src[i1] - src[i0]) * frac;
+    return val - 92.0;
   }
 
   _binDbAtScreenX(frame, fracX) {
