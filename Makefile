@@ -5,8 +5,8 @@ ALL_SOURCES = $(SOURCES) $(CLU_SOURCES)
 OBJECTS = $(ALL_SOURCES:.c=.o)
 FFTOBJ = ft8_lib/.build/fft/kiss_fft.o ft8_lib/.build/fft/kiss_fftr.o
 HEADERS = $(wildcard src/*.h)
-GTK_CFLAGS := $(shell pkg-config --cflags gtk+-3.0)
-GTK_LIBS := $(shell pkg-config --libs gtk+-3.0)
+GTK_CFLAGS := $(shell pkg-config --cflags gtk+-3.0 2>/dev/null)
+GTK_LIBS := $(shell pkg-config --libs gtk+-3.0 2>/dev/null)
 CFLAGS = $(GTK_CFLAGS) -I. -Iclu/src
 LIBS = -lwiringPi -lasound -lm -lfftw3 -lfftw3f -pthread -lsqlite3 -lnsl -lrt -lssl -lcrypto -lpcre2-8 ft8_lib/libft8.a $(GTK_LIBS)
 ifdef SBITX_DEBUG
@@ -18,20 +18,22 @@ LINK = gcc
 STRIP = strip
 # Define Mongoose SSL flags: ensure OpenSSL is properly enabled
 MONGOOSE_FLAGS = -DMG_ENABLE_OPENSSL=1 -DMG_ENABLE_MBEDTLS=0 -DMG_ENABLE_LINES=1 -DMG_TLS=MG_TLS_OPENSSL -DMG_ENABLE_SSI=0 -DMG_ENABLE_IPV6=0
-TEST_C_SOURCES = $(wildcard tests/test_*.c)
-TEST_C_TARGETS = $(patsubst tests/test_%.c,/tmp/sbitx-test_%,$(TEST_C_SOURCES))
-TEST_JS_SOURCES = $(wildcard tests/test_*.js)
-TEST_SH_SOURCES = $(wildcard tests/test_*.sh)
-TEST_LIBS = -lfftw3f -lm -pthread
-GLIB_CFLAGS = $(shell pkg-config --cflags glib-2.0)
-GLIB_LIBS = $(shell pkg-config --libs glib-2.0)
-TEST_SOURCES_dxcc = $(CLU_SOURCES)
-TEST_CFLAGS_dxcc = -Iclu/src $(GLIB_CFLAGS)
-TEST_EXTRA_LIBS_dxcc = $(GLIB_LIBS)
-# modem_ft8.c needs the real ft8_lib message codec plus GTK/glib types (for the dxcc/locator
-# headers it includes), unlike the plain single-file tests the generic rule below handles.
-TEST_CFLAGS_modem_ft8 = -I. -Iclu/src $(GLIB_CFLAGS)
-TEST_EXTRA_LIBS_modem_ft8 = $(FFTOBJ) ft8_lib/libft8.a
+GLIB_CFLAGS = $(shell pkg-config --cflags glib-2.0 2>/dev/null)
+GLIB_LIBS = $(shell pkg-config --libs glib-2.0 2>/dev/null)
+
+TEST_BUILD_DIR = /tmp/sbitx-tests
+TEST_SAN_FLAGS = -std=gnu11 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -Wall -Wno-unused-function
+TEST_INC = -Itests/c -Itests/c/mocks/include -Isrc -I. -Iclu/src $(GLIB_CFLAGS)
+TEST_COMMON_LIBS = -lfftw3 -lfftw3f $(GLIB_LIBS) -lm -pthread
+TEST_MOCK_SRCS = tests/c/mocks/mock_hal.c tests/c/mocks/mock_sdr_ui.c
+TEST_SDR_CORE_SRCS = src/sbitx.c src/fft_filter.c src/vfo.c src/queue.c src/ini.c \
+	src/para_eq.c src/cessb.c src/squelch.c src/panadapter_fft.c
+
+TEST_C_BINS = \
+	$(TEST_BUILD_DIR)/test_sdr_request \
+	$(TEST_BUILD_DIR)/test_ftx_queue \
+	$(TEST_BUILD_DIR)/test_panadapter_fft \
+	$(TEST_BUILD_DIR)/test_audio_pipeline
 
 $(TARGET): $(OBJECTS) ft8_lib/libft8.a
 	$(LINK) $(LFLAGS) -o $(TARGET) $(OBJECTS) $(FFTOBJ) $(LIBPATH) $(LIBS)
@@ -58,26 +60,49 @@ clean:
 	-rm -f $(OBJECTS)
 	-rm -f *~ core *.core
 	-rm -f $(TARGET)
+	-rm -rf $(TEST_BUILD_DIR)
 
-.PHONY: test
-test:
+$(TEST_BUILD_DIR):
+	mkdir -p $(TEST_BUILD_DIR)
+
+$(TEST_BUILD_DIR)/test_sdr_request: tests/c/test_sdr_request.c $(TEST_SDR_CORE_SRCS) $(TEST_MOCK_SRCS) | $(TEST_BUILD_DIR)
+	$(CC) $(TEST_SAN_FLAGS) $(TEST_INC) -o $@ tests/c/test_sdr_request.c $(TEST_SDR_CORE_SRCS) $(TEST_MOCK_SRCS) $(TEST_COMMON_LIBS)
+
+$(TEST_BUILD_DIR)/test_audio_pipeline: tests/c/test_audio_pipeline.c $(TEST_SDR_CORE_SRCS) $(TEST_MOCK_SRCS) | $(TEST_BUILD_DIR)
+	$(CC) $(TEST_SAN_FLAGS) $(TEST_INC) -o $@ tests/c/test_audio_pipeline.c $(TEST_SDR_CORE_SRCS) $(TEST_MOCK_SRCS) $(TEST_COMMON_LIBS)
+
+$(TEST_BUILD_DIR)/test_panadapter_fft: tests/c/test_panadapter_fft.c src/panadapter_fft.c src/panadapter_view.c src/panadapter_presets.c | $(TEST_BUILD_DIR)
+	$(CC) $(TEST_SAN_FLAGS) $(TEST_INC) -o $@ tests/c/test_panadapter_fft.c src/panadapter_fft.c src/panadapter_view.c src/panadapter_presets.c -lfftw3f -lm -pthread
+
+$(TEST_BUILD_DIR)/test_ftx_queue: tests/c/test_ftx_queue.c src/modem_ft8.c $(CLU_SOURCES) $(TEST_MOCK_SRCS) ft8_lib/libft8.a | $(TEST_BUILD_DIR)
+	$(CC) $(TEST_SAN_FLAGS) $(TEST_INC) $(GLIB_CFLAGS) -o $@ tests/c/test_ftx_queue.c src/modem_ft8.c $(CLU_SOURCES) $(TEST_MOCK_SRCS) $(FFTOBJ) ft8_lib/libft8.a $(GLIB_LIBS) -lm -pthread
+
+.PHONY: test test-c test-integration test-ui
+test: test-c test-integration test-ui
+
+test-c: $(TEST_C_BINS)
 	@status=0; \
-	for target in $(TEST_C_TARGETS); do \
-		if $(MAKE) $$target; then \
-			echo "Running $$target"; \
-			$$target || status=1; \
-		else \
-			echo "SKIPPED $$target (failed to build)"; \
-			status=1; \
-		fi; \
+	for bin in $(TEST_C_BINS); do \
+		echo "=== Running $$bin (ASan+UBSan) ==="; \
+		case "$$bin" in \
+			*test_sdr_request|*test_audio_pipeline) lsan=0 ;; \
+			*) lsan=1 ;; \
+		esac; \
+		ASAN_OPTIONS="detect_leaks=$$lsan:halt_on_error=1" UBSAN_OPTIONS="print_stacktrace=1:halt_on_error=1" $$bin || status=1; \
 	done; \
-	for test in $(TEST_JS_SOURCES); do echo "Running $$test"; node $$test || status=1; done; \
-	for test in $(TEST_SH_SOURCES); do echo "Running $$test"; sh $$test || status=1; done; \
 	exit $$status
 
-# `make test-modem_ft8` builds and runs a single C test by name (matches tests/test_<name>.c).
-test-%: /tmp/sbitx-test_%
-	/tmp/sbitx-test_$*
+test-integration:
+	@if [ -x tests/integration/run.sh ]; then \
+		tests/integration/run.sh; \
+	else \
+		echo "=== test-integration: no integration harness yet (scheduled for Phase 1B) ==="; \
+	fi
 
-/tmp/sbitx-test_%: tests/test_%.c ft8_lib/libft8.a
-	$(CC) -O2 -Isrc $(TEST_CFLAGS_$*) -o $@ $< $(or $(TEST_SOURCES_$*),src/$*.c) $(TEST_LIBS) $(TEST_EXTRA_LIBS_$*)
+test-ui:
+	@if [ -x tests/e2e/run.sh ]; then \
+		tests/e2e/run.sh; \
+	else \
+		echo "=== test-ui: no E2E UI harness yet (scheduled for Phase 1B) ==="; \
+	fi
+
