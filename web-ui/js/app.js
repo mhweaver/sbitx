@@ -56,7 +56,8 @@ const TILE_DEFS = [
   { id: 'RIT',   deck: ['MAIN', 'ALL'], kind: 'FOCUS', cap: 'RIT', label: 'RIT',
     min: -5000, max: 5000, step: 10, coarse: 100, unit: 'Hz',
     get: (s) => s.rit_hz, isActive: (s) => s.rit_on,
-    set: (v, c) => c.send('rig.set', { rit_on: v !== 0, rit_hz: v }) },
+    toggle: (c, s) => c.send('rig.set', { rit_on: !s.rit_on, rit_hz: s.rit_hz }),
+    set: (v, c) => c.send('rig.set', { rit_on: true, rit_hz: v }) },
   { id: 'SPLIT', deck: ['MAIN', 'ALL'], kind: 'CYCLE', cap: 'SPLIT', label: 'SPLIT',
     options: ['OFF', 'ON'],
     get: (s) => (s.split ? 'ON' : 'OFF'), isActive: (s) => s.split,
@@ -76,6 +77,7 @@ const TILE_DEFS = [
   { id: 'NOTCH', deck: ['DSP/CW', 'ALL'], kind: 'FOCUS', cap: 'NOTCH', label: 'NOTCH',
     min: 200, max: 4000, step: 25, coarse: 200, unit: 'Hz',
     get: (s) => s.notch_hz, isActive: (s) => s.notch_on,
+    toggle: (c, s) => c.send('rig.set', { notch_on: !s.notch_on, notch_hz: s.notch_hz }),
     set: (v, c) => c.send('rig.set', { notch_on: true, notch_hz: v }) },
   { id: 'WPM',   deck: ['DSP/CW', 'ALL'], kind: 'FOCUS', cap: 'WPM', label: 'WPM',
     min: 5, max: 50, step: 1, coarse: 5, unit: 'wpm',
@@ -497,6 +499,11 @@ class ConsoleApp {
       t.set(next, this.client, this.state);
       this._renderFocusStrip();
     };
+    document.getElementById('focus-toggle').addEventListener('click', () => {
+      if (this.armedFocusTile && this.armedFocusTile.toggle) {
+        this.armedFocusTile.toggle(this.client, this.state);
+      }
+    });
     document.getElementById('focus-dec-coarse').addEventListener('click', () => stepFocus(-(this.armedFocusTile?.coarse || 10)));
     document.getElementById('focus-dec-fine').addEventListener('click', () => stepFocus(-(this.armedFocusTile?.step || 1)));
     document.getElementById('focus-inc-fine').addEventListener('click', () => stepFocus(this.armedFocusTile?.step || 1));
@@ -556,6 +563,15 @@ class ConsoleApp {
     document.getElementById('focus-value').textContent = `${val}${t.unit ? ' ' + t.unit : ''}`;
     document.getElementById('focus-scrub-fill').style.width = `${pct}%`;
     document.getElementById('focus-scrub-thumb').style.left = `${pct}%`;
+    const tog = document.getElementById('focus-toggle');
+    if (t.toggle) {
+      const on = Boolean(t.isActive && t.isActive(this.state));
+      tog.hidden = false;
+      tog.textContent = on ? 'ON' : 'OFF';
+      tog.classList.toggle('active', on);
+    } else {
+      tog.hidden = true;
+    }
   }
 
   /* --- Module 1: PAN --- */

@@ -191,10 +191,11 @@ export class PanadapterView {
     const style = document.documentElement.getAttribute('data-style') || 'icom';
     const lo = this.state.bw_low_hz || 200;
     const hi = this.state.bw_high_hz || 3000;
+    const ritOff = this.state.rit_on ? (this.state.rit_hz || 0) : 0;
     const isLsb = this.state.mode === 'LSB' || this.state.mode === 'CWR';
     const isSym = this.state.mode === 'AM' || this.state.mode === 'FM';
-    const pbStart = isSym ? -hi : (isLsb ? -hi : lo);
-    const pbEnd = isSym ? hi : (isLsb ? -lo : hi);
+    const pbStart = ritOff + (isSym ? -hi : (isLsb ? -hi : lo));
+    const pbEnd = ritOff + (isSym ? hi : (isLsb ? -lo : hi));
 
     const x0 = this._hzToX(pbStart, w);
     const x1 = this._hzToX(pbEnd, w);
@@ -213,6 +214,20 @@ export class PanadapterView {
     ctx.moveTo(xCarrier, 0);
     ctx.lineTo(xCarrier, h);
     ctx.stroke();
+
+    if (this.state.notch_on) {
+      const notchOff = ritOff + (isLsb ? -(this.state.notch_hz || 1000) : (this.state.notch_hz || 1000));
+      const xn = this._hzToX(notchOff, w);
+      ctx.save();
+      ctx.setLineDash([3, 3]);
+      ctx.strokeStyle = style === 'daylight' ? '#c46d00' : '#f0a500';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(xn, 0);
+      ctx.lineTo(xn, h);
+      ctx.stroke();
+      ctx.restore();
+    }
   }
 
   renderSpectrumAndRuler() {

@@ -1407,27 +1407,25 @@ static void *sim_rf_thread_fn(void *arg)
 	} sim_station_t;
 
 	static const sim_station_t stations[] = {
-		/* 20m FT8 subband around 14.074 MHz */
-		{ 14075240.0, 0.040, 2 },
-		{ 14075580.0, 0.025, 2 },
-		{ 14075820.0, 0.055, 2 },
-		{ 14075050.0, 0.018, 2 },
-		{ 14076110.0, 0.032, 2 },
-		/* 20m CW beacons */
-		{ 14025000.0, 0.045, 0 },
-		{ 14028400.0, 0.028, 0 },
-		{ 14062000.0, 0.035, 0 },
-		/* 20m SSB activity */
-		{ 14200000.0, 0.060, 1 },
-		{ 14207500.0, 0.030, 1 },
-		{ 14228000.0, 0.050, 1 },
-		/* 40m FT8 + SSB + CW */
-		{ 7075200.0,  0.050, 2 },
-		{ 7075750.0,  0.035, 2 },
-		{ 7030000.0,  0.042, 0 },
-		{ 7185000.0,  0.055, 1 },
-		/* 80m FT8 */
-		{ 3574400.0,  0.040, 2 },
+		/* 80m */
+		{ 3574200.0,  0.045, 2 }, { 3574800.0, 0.030, 2 }, { 3560000.0, 0.038, 0 },
+		/* 60m */
+		{ 5358100.0,  0.042, 1 }, { 5359500.0, 0.025, 0 },
+		/* 40m */
+		{ 7075200.0,  0.055, 2 }, { 7075750.0, 0.038, 2 }, { 7076100.0, 0.028, 2 },
+		{ 7030000.0,  0.048, 0 }, { 7032400.0, 0.032, 0 }, { 7185000.0, 0.060, 1 },
+		/* 30m */
+		{ 10137100.0, 0.046, 2 }, { 10137650.0, 0.032, 2 }, { 10116000.0, 0.040, 0 },
+		/* 20m FT8 + CW + SSB + QRM carrier */
+		{ 14075050.0, 0.026, 2 }, { 14075240.0, 0.048, 2 }, { 14075580.0, 0.034, 2 },
+		{ 14075820.0, 0.062, 2 }, { 14076110.0, 0.040, 2 }, { 14076450.0, 0.030, 2 },
+		{ 14025000.0, 0.050, 0 }, { 14028400.0, 0.034, 0 }, { 14062000.0, 0.040, 0 },
+		{ 14200000.0, 0.065, 1 }, { 14207500.0, 0.036, 1 }, { 14228000.0, 0.052, 1 },
+		/* 17m, 15m, 12m, 10m */
+		{ 18101200.0, 0.044, 2 }, { 18101850.0, 0.030, 2 },
+		{ 21075100.0, 0.048, 2 }, { 21075700.0, 0.034, 2 },
+		{ 24916200.0, 0.040, 2 },
+		{ 28075100.0, 0.050, 2 }, { 28075650.0, 0.036, 2 }, { 28400000.0, 0.055, 1 },
 	};
 	const int n_stations = (int)(sizeof(stations) / sizeof(stations[0]));
 
@@ -1443,24 +1441,31 @@ static void *sim_rf_thread_fn(void *arg)
 	while (g_running) {
 		radio_state_snapshot_t st;
 		radio_core_get_state(&st);
-		double center_rf = (double)st.freq_hz;
+		double center_rf = (double)st.freq_hz + (st.rit_on ? (double)st.rit_hz : 0.0);
 		double t_sec = (double)sample_idx / (double)SDR_SAMPLE_RATE;
+		double if_scale = 0.25 + 1.25 * ((double)st.if_gain / 100.0);
+		double nr_noise_scale = st.nr ? 0.35 : 1.0;
 
+		/* Periodic QRN impulse crash unless NB (Noise Blanker) is enabled */
+		bool qrn_burst = !st.nb && !st.tx && (((sample_idx / BLOCK) % 29) == 0);
 		double peak_in_passband = 0.0;
+
 		for (int n = 0; n < BLOCK; n++) {
-			/* Fast LCG Gaussian-ish noise floor (~-108 dBm equivalent) */
 			rng = rng * 1664525u + 1013904223u;
-			double n1 = ((double)(int32_t)rng / 2147483648.0) * 0.00055;
+			double n1 = ((double)(int32_t)rng / 2147483648.0) * 0.00065 * nr_noise_scale * if_scale;
 			rng = rng * 1664525u + 1013904223u;
-			double n2 = ((double)(int32_t)rng / 2147483648.0) * 0.00055;
+			double n2 = ((double)(int32_t)rng / 2147483648.0) * 0.00065 * nr_noise_scale * if_scale;
+			if (qrn_burst && (n & 31) == 0) {
+				n1 *= 9.0;
+				n2 *= 9.0;
+			}
 
 			double si = n1, sq = n2;
 			double tn = (double)(sample_idx + (uint64_t)n) / (double)SDR_SAMPLE_RATE;
 
 			if (st.tx) {
-				/* TX carrier / modulation envelope centered around TX pitch */
 				double tx_off = st.tune ? 0.0 : (double)st.tx_pitch_hz;
-				double tx_amp = 0.08 * ((double)st.drive / 50.0);
+				double tx_amp = 0.08 * ((double)st.drive / 50.0) * (1.0 + (double)st.comp * 0.04) * (st.cessb ? 1.15 : 1.0);
 				double ph = 2.0 * M_PI * tx_off * tn;
 				si += tx_amp * cos(ph);
 				sq += tx_amp * sin(ph);
@@ -1469,23 +1474,23 @@ static void *sim_rf_thread_fn(void *arg)
 					double df = stations[s].rf_hz - center_rf;
 					if (fabs(df) > 23500.0)
 						continue;
-					double env = stations[s].amp;
+					double env = stations[s].amp * if_scale;
+					if (st.notch_on && fabs(fabs(df) - (double)st.notch_hz) < 120.0)
+						env *= 0.06;
 					if (stations[s].kind == 0) {
-						/* CW keying cadence */
-						int beat = (int)(tn * 8.0 + s * 1.7) % 6;
-						if (beat == 2 || beat == 5) env *= 0.05;
+						double wpm_rate = ((double)(st.wpm > 0 ? st.wpm : 18)) / 2.2;
+						int beat = (int)(tn * wpm_rate + s * 1.7) % 6;
+						if (beat == 2 || beat == 5) env *= 0.04;
 					} else if (stations[s].kind == 1) {
-						/* SSB syllabic modulation across ~1.8 kHz */
 						double syll = 0.55 + 0.45 * sin(2.0 * M_PI * 3.1 * tn + s);
 						double ph1 = 2.0 * M_PI * (df + 600.0) * tn;
 						double ph2 = 2.0 * M_PI * (df + 1350.0) * tn;
 						si += env * syll * (0.6 * cos(ph1) + 0.4 * cos(ph2));
 						sq += env * syll * (0.6 * sin(ph1) + 0.4 * sin(ph2));
-						if (fabs(df) <= 3000.0 && env * syll > peak_in_passband)
+						if (fabs(df) <= (double)st.bw_high_hz && env * syll > peak_in_passband)
 							peak_in_passband = env * syll;
 						continue;
 					} else if (stations[s].kind == 2) {
-						/* FT8 8-FSK subtle tone wobble (6.25 Hz steps) */
 						int sym = ((int)(tn * 6.25) + s * 3) & 7;
 						df += (double)sym * 6.25;
 					}
