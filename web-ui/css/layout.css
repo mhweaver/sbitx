@@ -21,11 +21,13 @@ button, input, select {
 }
 
 .console-shell {
+  position: relative;
   display: flex;
   flex-direction: column;
   width: 100%;
   height: 100vh;
   height: 100dvh;
+  overflow: hidden;
   background: var(--chassis-bg);
 }
 
@@ -314,7 +316,7 @@ html[data-style="daylight"] .hw-flag.on { color: #ffffff; }
   min-height: 0;
   display: flex;
   flex-direction: column;
-  overflow: auto;
+  overflow: hidden;
 }
 
 /* --- Custom Widget Dashboard --- */
@@ -336,6 +338,7 @@ html[data-style="daylight"] .hw-flag.on { color: #ffffff; }
   padding: 6px 8px;
   background: var(--panel-bg);
   border-bottom: 1px solid var(--border-mid);
+  flex-shrink: 0;
 }
 
 .dash-title {
@@ -396,6 +399,7 @@ html[data-style="daylight"] .hw-flag.on { color: #ffffff; }
   font-size: 11px;
   font-weight: 700;
   letter-spacing: 0.06em;
+  flex-shrink: 0;
 }
 
 .dash-card-body {
@@ -403,5 +407,5 @@ html[data-style="daylight"] .hw-flag.on { color: #ffffff; }
   min-height: 0;
   display: flex;
   flex-direction: column;
-  overflow: auto;
+  overflow: hidden;
 }

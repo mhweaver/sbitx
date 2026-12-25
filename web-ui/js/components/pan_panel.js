@@ -43,7 +43,7 @@ export class PanPanelComponent {
         </div>
         <div id="pan-spots-bar" class="pan-spots-bar" hidden></div>
         <div id="pan-stage" class="pan-stage">
-          <div id="pan-spec-pane" class="pan-spec-pane" style="height:48%;">
+          <div id="pan-spec-pane" class="pan-spec-pane" style="height:calc((100% - 26px) * 0.48);">
             <canvas id="pan-spec-canvas" class="pan-canvas"></canvas>
           </div>
           <div id="pan-ruler-divider" class="pan-ruler-divider" title="Drag vertically to resize spectrum/waterfall">
@@ -113,9 +113,7 @@ export class PanPanelComponent {
     const applySplit = (ratio, persist = false) => {
       const r = Math.max(0.10, Math.min(0.90, ratio));
       this.specRatio = r;
-      const divH = divider.offsetHeight || 26;
-      const avail = Math.max(48, (stage.clientHeight || 240) - divH);
-      specPane.style.height = `${Math.round(r * avail)}px`;
+      specPane.style.height = `calc((100% - 26px) * ${r.toFixed(4)})`;
       if (persist) {
         try { localStorage.setItem('sbitx_pan_split', r.toFixed(3)); } catch (_) {}
       }
@@ -125,9 +123,9 @@ export class PanPanelComponent {
       const saved = parseFloat(localStorage.getItem('sbitx_pan_split'));
       if (Number.isFinite(saved) && saved >= 0.10 && saved <= 0.90) {
         this.specRatio = saved;
-        specPane.style.height = `${(saved * 100).toFixed(1)}%`;
       }
     } catch (_) {}
+    specPane.style.height = `calc((100% - 26px) * ${this.specRatio.toFixed(4)})`;
 
     let resizing = false;
     let grabOffset = 0;

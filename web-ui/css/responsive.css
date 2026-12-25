@@ -11,10 +11,10 @@
   .bevel-key.tx-key { min-width: 50px; }
 }
 
-/* --- Portrait Phone Compact 2-Row Header + Stacked Docks (<= 620px) --- */
+/* --- Compact/Portrait 2-Row Header + Stacked Flex Docks (<= 620px, Zero App Scroll) --- */
 @media (max-width: 620px) {
-  html, body { overflow: auto; }
-  .console-shell { height: auto; min-height: 100dvh; }
+  html, body { height: 100%; overflow: hidden; }
+  .console-shell { height: 100vh; height: 100dvh; overflow: hidden; }
   .top-cluster {
     grid-template-columns: 1fr 132px;
     grid-template-rows: auto auto;
@@ -81,15 +81,15 @@
 
   .workspace {
     flex-direction: column;
-    overflow: visible;
+    overflow: hidden;
   }
   .ide-dock {
     min-width: 0;
     width: 100%;
-    flex: none !important;
-    min-height: 300px;
+    min-height: 0;
   }
-  .pan-stage { flex: none; height: 240px; min-height: 240px; }
+  #dock-left { flex: 1.05 1 0% !important; }
+  #dock-right { flex: 1 1 0% !important; }
   .pan-zoom-slider { width: 52px; }
   .dock-splitter { display: none !important; }
   .dash-grid { grid-template-columns: 1fr; }
