@@ -113,21 +113,26 @@
 
     <!-- Contextual FOCUS Adjuster Strip (hidden until a numeric FOCUS tile is armed) -->
     <section id="focus-strip" class="focus-strip" hidden aria-label="Focused Parameter Adjuster">
-      <div class="focus-info">
-        <span id="focus-label" class="focus-label">IF GAIN</span>
-        <span id="focus-value" class="focus-value">60</span>
+      <div class="focus-header">
+        <div class="focus-info">
+          <span id="focus-label" class="focus-label">IF GAIN</span>
+          <span id="focus-value" class="focus-value">60 %</span>
+          <button id="focus-toggle" class="mini-btn focus-toggle" type="button" hidden>OFF</button>
+        </div>
+        <div class="focus-actions">
+          <button id="focus-dec-fine" class="mini-btn focus-step-btn" type="button" title="Step down (-)">−</button>
+          <button id="focus-inc-fine" class="mini-btn focus-step-btn" type="button" title="Step up (+)">+</button>
+          <button id="focus-close" class="mini-btn focus-close-btn" type="button" title="Close (Esc)">✕</button>
+        </div>
       </div>
-      <div class="focus-controls">
-        <button id="focus-toggle" class="bevel-key focus-btn" type="button" hidden>ON</button>
-        <button id="focus-dec-coarse" class="bevel-key focus-btn" type="button">&lt;&lt;</button>
-        <button id="focus-dec-fine" class="bevel-key focus-btn" type="button">-</button>
-        <div id="focus-scrub-track" class="focus-scrub-track" role="slider" tabindex="0">
+      <div class="focus-slider-row">
+        <span id="focus-min-lbl" class="focus-bound">0</span>
+        <div id="focus-scrub-track" class="focus-scrub-track" role="slider" tabindex="0" aria-valuemin="0" aria-valuemax="100" aria-valuenow="60">
+          <div class="focus-ticks"><span></span><span></span><span></span></div>
           <div id="focus-scrub-fill" class="focus-scrub-fill"></div>
           <div id="focus-scrub-thumb" class="focus-scrub-thumb"></div>
         </div>
-        <button id="focus-inc-fine" class="bevel-key focus-btn" type="button">+</button>
-        <button id="focus-inc-coarse" class="bevel-key focus-btn" type="button">&gt;&gt;</button>
-        <button id="focus-close" class="bevel-key focus-btn focus-close" type="button" title="Disarm FOCUS">X</button>
+        <span id="focus-max-lbl" class="focus-bound">100</span>
       </div>
     </section>
   </div>

@@ -85,65 +85,127 @@
 .bevel-key.ptt-key.active .key-val { color: #ffffff; }
 
 
-/* --- Contextual FOCUS Adjuster Strip --- */
+/* --- Contextual FOCUS Adjuster Strip (Touch-First Full-Width Slider) --- */
 .focus-strip {
+  position: sticky;
+  bottom: 0;
+  z-index: 40;
   display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 5px 8px;
+  flex-direction: column;
+  gap: 5px;
+  padding: 6px 10px 8px;
   background: var(--panel-bg);
   border-top: 2px solid var(--accent);
+  box-shadow: 0 -2px 8px rgba(0, 0, 0, 0.35);
   flex-shrink: 0;
 }
 .focus-strip[hidden] { display: none; }
 
+.focus-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
 .focus-info {
   display: flex;
-  flex-direction: column;
-  min-width: 96px;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
 }
-.focus-label { font-size: 10px; font-weight: 700; color: var(--key-legend); letter-spacing: 0.06em; }
-.focus-value { font-family: var(--font-mono); font-size: 15px; font-weight: 700; color: var(--text-primary); }
+.focus-label { font-size: 10px; font-weight: 700; color: var(--key-legend); letter-spacing: 0.08em; }
+.focus-value { font-family: var(--font-mono); font-size: 14px; font-weight: 700; color: var(--text-primary); font-variant-numeric: tabular-nums; }
+.focus-toggle { padding: 2px 8px; font-size: 10px; min-height: 22px; }
+.focus-toggle.active { background: var(--tab-active-bg); border-color: var(--led-on); color: var(--led-on); }
 
-.focus-controls {
+.focus-actions {
   display: flex;
   align-items: center;
   gap: 4px;
-  flex: 1;
+  flex-shrink: 0;
 }
+.focus-step-btn { min-width: 30px; min-height: 24px; padding: 1px 6px; font-size: 13px; line-height: 1; }
+.focus-close-btn { min-width: 26px; min-height: 24px; padding: 1px 5px; font-size: 11px; line-height: 1; border-color: var(--border-mid); color: var(--text-secondary); }
+.focus-close-btn:hover { border-color: var(--led-tx); color: var(--led-tx); }
 
-.focus-btn {
-  min-height: 34px;
-  min-width: 38px;
-  justify-content: center;
-  font-family: var(--font-mono);
-  font-weight: 700;
-  font-size: 13px;
+.focus-slider-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
 }
-.focus-close { border-top-color: var(--led-tx); }
+.focus-bound {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  min-width: 26px;
+  text-align: center;
+  flex-shrink: 0;
+}
 
 .focus-scrub-track {
   position: relative;
   flex: 1;
-  height: 30px;
+  height: 36px;
   background: var(--panel-recess);
   border: 1px solid var(--border-mid);
+  border-radius: 2px;
+  box-shadow: inset 0 2px 5px rgba(0, 0, 0, 0.55);
   cursor: ew-resize;
   touch-action: none;
+  overflow: hidden;
+}
+.focus-scrub-track:focus {
+  outline: 1px solid var(--accent);
+  border-color: var(--accent);
+}
+.focus-ticks {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  justify-content: space-evenly;
+  align-items: center;
+  pointer-events: none;
+}
+.focus-ticks span {
+  width: 1px;
+  height: 12px;
+  background: var(--border-mid);
+  opacity: 0.7;
 }
 
 .focus-scrub-fill {
   position: absolute;
   top: 0; left: 0; bottom: 0;
   background: var(--accent);
-  opacity: 0.35;
+  opacity: 0.30;
+  pointer-events: none;
 }
 
 .focus-scrub-thumb {
   position: absolute;
-  top: 0; bottom: 0;
-  width: 6px;
-  margin-left: -3px;
+  top: 2px; bottom: 2px;
+  width: 24px;
+  margin-left: -12px;
+  background: var(--key-bg);
+  border-top: 1px solid var(--key-border-hi);
+  border-left: 1px solid var(--key-border-hi);
+  border-right: 1px solid var(--key-border-lo);
+  border-bottom: 1px solid var(--key-border-lo);
+  border-radius: 2px;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.6);
+  pointer-events: none;
+}
+.focus-scrub-thumb::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 6px;
+  bottom: 6px;
+  width: 2px;
+  margin-left: -1px;
   background: var(--accent);
 }
 
