@@ -14,7 +14,7 @@
 /* --- Compact/Portrait 2-Row Header + Stacked Flex Docks (<= 620px, Zero App Scroll) --- */
 @media (max-width: 620px) {
   html, body { height: 100%; overflow: hidden; }
-  .console-shell { height: 100vh; height: 100dvh; overflow: hidden; }
+  .console-shell { position: fixed; inset: 0; height: 100%; overflow: hidden; }
   .top-cluster {
     grid-template-columns: 1fr 132px;
     grid-template-rows: auto auto;
@@ -93,4 +93,31 @@
   .pan-zoom-slider { width: 52px; }
   .dock-splitter { display: none !important; }
   .dash-grid { grid-template-columns: 1fr; }
+}
+
+/* --- Short Phone / Handheld Landscape Optimization (<= 500px tall, >= 500px wide) --- */
+@media (max-height: 500px) and (min-width: 500px) {
+  .console-shell { --pan-ruler-h: 20px; }
+  .top-cluster {
+    grid-template-columns: minmax(190px, 1.3fr) 174px auto;
+    gap: 4px;
+    padding: 2px 4px;
+  }
+  .vfo-well { padding: 2px 6px; }
+  .station-badge { display: none; }
+  .vfo-digits { font-size: 18px; }
+  .vfo-b { min-width: 74px; padding: 1px 4px; }
+  .vfo-b-digits { font-size: 11px; }
+  .meter-bezel { padding: 1px 3px; }
+  .meter-canvas-box { width: 166px; height: 32px; }
+  .meter-footer { font-size: 8.5px; }
+  .supply-readout { display: none; }
+  .bevel-key { min-height: 34px; min-width: 40px; }
+  .bevel-key.tx-key { min-width: 48px; }
+  .dock-tabbar { min-height: 24px; }
+  .dock-tab { padding: 3px 8px; font-size: 10px; }
+  .pan-toolbar { padding: 2px 5px; font-size: 10px; }
+  .mini-btn { padding: 2px 5px; font-size: 10px; }
+  .focus-strip { padding: 4px 8px 6px; gap: 3px; }
+  .focus-scrub-track { height: 30px; }
 }

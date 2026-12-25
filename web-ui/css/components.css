@@ -290,7 +290,7 @@
 }
 
 .pan-ruler-divider {
-  height: 26px;
+  height: var(--pan-ruler-h, 26px);
   background: var(--panel-bg);
   border-top: 1px solid var(--border-hi);
   border-bottom: 1px solid var(--border-hi);
