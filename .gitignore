@@ -9,6 +9,8 @@ data/display_settings.ini
 data/user_style.tpl
 sbitx
 sbitx-fast
+sbitxd
+sbitxd-mock
 sbitx_wisdom.wis
 sbitx_wisdom_f.wis
 web/grids.txt

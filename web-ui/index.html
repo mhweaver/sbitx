@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="en" data-style="icom">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Unified RF Console — sBitx / QMX</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23111923'/%3E%3Cpath d='M3 16h5l3-8 5 16 4-10 3 2h6' fill='none' stroke='%2338b6ff' stroke-width='2.5'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div id="console-shell" class="console-shell">
+    <!-- Top Transceiver Cluster (NO STYLE button here; STYLE lives strictly in SET) -->
+    <header id="top-cluster" class="top-cluster" aria-label="Transceiver Front Panel">
+      <!-- Recessed VFO Well -->
+      <section class="vfo-well" aria-label="VFO Display">
+        <div class="vfo-meta-row">
+          <span id="station-badge" class="station-badge">N0CALL · sBitx</span>
+          <span id="conn-badge" class="conn-badge" data-state="connecting">CONNECTING</span>
+          <div class="vfo-flags">
+            <span id="flag-band" class="hw-flag on">20M</span>
+            <span id="flag-mode" class="hw-flag on">FT8</span>
+            <span id="flag-rit" class="hw-flag">RIT</span>
+            <span id="flag-split" class="hw-flag">SPLIT</span>
+          </div>
+        </div>
+        <div class="vfo-readouts">
+          <div id="vfo-a" class="vfo-a" tabindex="0" title="Scroll or drag horizontally to tune VFO A" role="slider" aria-label="VFO A Frequency">
+            <span class="vfo-tag">VFO A</span>
+            <span id="vfo-a-digits" class="vfo-digits">14.074.000</span>
+            <span class="vfo-unit">MHz</span>
+          </div>
+          <button id="vfo-b-btn" class="vfo-b" type="button" title="Click to swap VFO A / VFO B">
+            <span class="vfo-b-label">VFO B ⇄</span>
+            <span id="vfo-b-digits" class="vfo-b-digits">07.074.000</span>
+            <span id="vfo-b-mode" class="vfo-b-mode">FT8</span>
+          </button>
+        </div>
+      </section>
+
+      <!-- Real Sweeping-Needle Analog S-Meter -->
+      <section class="meter-bezel" aria-label="Analog S-Meter">
+        <canvas id="smeter-canvas" width="260" height="76"></canvas>
+        <div class="meter-footer">
+          <span id="meter-readout" class="meter-readout">S5  -97 dBm</span>
+          <span id="supply-readout" class="supply-readout">13.6V 0.8A</span>
+        </div>
+      </section>
+
+      <!-- Dock Strip + Prominent TUNE / TX Cluster -->
+      <section class="action-cluster" aria-label="Layout and Transmit Controls">
+        <div class="dock-toggle-strip" role="group" aria-label="Dock Controls">
+          <button id="btn-dock-left" class="bevel-key mini active" type="button" data-dock-toggle="left">
+            <span class="key-top">DOCK</span><span class="key-val">L</span><span class="key-led"></span>
+          </button>
+          <button id="btn-dock-dash" class="bevel-key mini" type="button" data-dock-toggle="dash">
+            <span class="key-top">VIEW</span><span class="key-val">DASH</span><span class="key-led"></span>
+          </button>
+          <button id="btn-dock-right" class="bevel-key mini active" type="button" data-dock-toggle="right">
+            <span class="key-top">DOCK</span><span class="key-val">R</span><span class="key-led"></span>
+          </button>
+        </div>
+        <div class="tx-cluster">
+          <button id="btn-tune" class="bevel-key tx-key tune-key" type="button">
+            <span class="key-top">CARRIER</span><span class="key-val">TUNE</span><span class="key-led"></span>
+          </button>
+          <button id="btn-tx" class="bevel-key tx-key ptt-key" type="button">
+            <span class="key-top" id="tx-wd-label">PTT · 5.0s</span><span class="key-val">TX</span><span class="key-led"></span>
+          </button>
+        </div>
+      </section>
+    </header>
+
+    <!-- Main Workspace: Modular IDE Docks OR Custom Widget Dashboard -->
+    <main id="workspace" class="workspace">
+      <!-- Left Dock -->
+      <section id="dock-left" class="ide-dock" data-dock="left" aria-label="Left Module Dock">
+        <div class="dock-tabbar">
+          <div id="tabs-left" class="dock-tabs" role="tablist"></div>
+          <div class="dock-actions">
+            <button id="btn-move-right" class="tab-act" type="button" title="Move active tab to Right Dock">MOVE&gt;</button>
+            <button id="btn-close-left" class="tab-act close" type="button" title="Close Left Dock">X</button>
+          </div>
+        </div>
+        <div id="body-left" class="dock-body"></div>
+      </section>
+
+      <!-- Resizable Dock Splitter -->
+      <div id="dock-splitter" class="dock-splitter" role="separator" aria-orientation="vertical" title="Drag to resize docks"></div>
+
+      <!-- Right Dock -->
+      <section id="dock-right" class="ide-dock" data-dock="right" aria-label="Right Module Dock">
+        <div class="dock-tabbar">
+          <div id="tabs-right" class="dock-tabs" role="tablist"></div>
+          <div class="dock-actions">
+            <button id="btn-move-left" class="tab-act" type="button" title="Move active tab to Left Dock">&lt;MOVE</button>
+            <button id="btn-close-right" class="tab-act close" type="button" title="Close Right Dock">X</button>
+          </div>
+        </div>
+        <div id="body-right" class="dock-body"></div>
+      </section>
+
+      <!-- Custom Widget Dashboard (revealed when both docks are closed or DASH toggled) -->
+      <section id="dashboard-view" class="dashboard-view" hidden aria-label="Custom Widget Dashboard">
+        <div class="dash-toolbar">
+          <span class="dash-title">CUSTOM WIDGET DASHBOARD</span>
+          <div id="dash-toggles" class="dash-toggles"></div>
+        </div>
+        <div id="dash-grid" class="dash-grid"></div>
+      </section>
+    </main>
+
+    <!-- Contextual FOCUS Adjuster Strip (hidden until a numeric FOCUS tile is armed) -->
+    <section id="focus-strip" class="focus-strip" hidden aria-label="Focused Parameter Adjuster">
+      <div class="focus-info">
+        <span id="focus-label" class="focus-label">IF GAIN</span>
+        <span id="focus-value" class="focus-value">60</span>
+      </div>
+      <div class="focus-controls">
+        <button id="focus-dec-coarse" class="bevel-key focus-btn" type="button">&lt;&lt;</button>
+        <button id="focus-dec-fine" class="bevel-key focus-btn" type="button">-</button>
+        <div id="focus-scrub-track" class="focus-scrub-track" role="slider" tabindex="0">
+          <div id="focus-scrub-fill" class="focus-scrub-fill"></div>
+          <div id="focus-scrub-thumb" class="focus-scrub-thumb"></div>
+        </div>
+        <button id="focus-inc-fine" class="bevel-key focus-btn" type="button">+</button>
+        <button id="focus-inc-coarse" class="bevel-key focus-btn" type="button">&gt;&gt;</button>
+        <button id="focus-close" class="bevel-key focus-btn focus-close" type="button" title="Disarm FOCUS">X</button>
+      </div>
+    </section>
+  </div>
+
+  <!-- Watchdog Trip / RF Alert Toast -->
+  <div id="rf-alert-banner" class="rf-alert-banner" hidden role="alert"></div>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

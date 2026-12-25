@@ -9,8 +9,8 @@ on:
       - unified-console
 
 jobs:
-  test-c:
-    name: C Regression Suite (ASan + UBSan)
+  test-all:
+    name: C Regression (ASan/UBSan) + Daemon Watchdog + Web UI E2E
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout repository with submodules
@@ -28,7 +28,13 @@ jobs:
             libpcre2-dev \
             libglib2.0-dev \
             libsqlite3-dev \
-            libssl-dev
+            libssl-dev \
+            python3-pip
 
-      - name: Run full test suite
+      - name: Install Playwright Chromium for Web UI E2E
+        run: |
+          python3 -m pip install --break-system-packages playwright
+          python3 -m playwright install --with-deps chromium
+
+      - name: Run full test suite (C + Integration/Watchdog + Web UI E2E)
         run: make test

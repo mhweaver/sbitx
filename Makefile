@@ -35,12 +35,30 @@ TEST_C_BINS = \
 	$(TEST_BUILD_DIR)/test_panadapter_fft \
 	$(TEST_BUILD_DIR)/test_audio_pipeline
 
+DAEMON_SRCS = daemon/main.c daemon/ptt_watchdog.c daemon/radio_core.c \
+	daemon/ws_protocol.c daemon/rigctld.c
+DAEMON_INC = -Idaemon -Isrc -I. -Iclu/src $(GLIB_CFLAGS)
+DAEMON_CORE_SRCS = $(TEST_SDR_CORE_SRCS) src/modem_ft8.c $(CLU_SOURCES)
+DAEMON_LIBS = $(FFTOBJ) ft8_lib/libft8.a -lsqlite3 -lfftw3 -lfftw3f -lssl -lcrypto $(GLIB_LIBS) -lm -pthread
+
 $(TARGET): $(OBJECTS) ft8_lib/libft8.a
 	$(LINK) $(LFLAGS) -o $(TARGET) $(OBJECTS) $(FFTOBJ) $(LIBPATH) $(LIBS)
 	sudo setcap CAP_SYS_TIME+ep $(TARGET) # Provide capability to adjust the local system time -W2JON
 
 src/mongoose.o: src/mongoose.c
 	$(CC) -c $(CFLAGS) $(DEBUGFLAGS) $(INCPATH) $(MONGOOSE_FLAGS) -o $@ $<
+
+$(TEST_BUILD_DIR)/mongoose_daemon.o: src/mongoose.c | $(TEST_BUILD_DIR)
+	$(CC) -O2 -c $(DAEMON_INC) $(MONGOOSE_FLAGS) -o $@ $<
+
+sbitxd-mock: $(DAEMON_SRCS) $(DAEMON_CORE_SRCS) tests/c/mocks/mock_hal.c $(TEST_BUILD_DIR)/mongoose_daemon.o ft8_lib/libft8.a
+	$(CC) -std=gnu11 -O2 -g -Wall -Wno-unused-function -Itests/c/mocks/include $(DAEMON_INC) -o $@ \
+		$(DAEMON_SRCS) $(DAEMON_CORE_SRCS) tests/c/mocks/mock_hal.c $(TEST_BUILD_DIR)/mongoose_daemon.o $(DAEMON_LIBS)
+
+sbitxd: $(DAEMON_SRCS) $(DAEMON_CORE_SRCS) src/sbitx_sound.c src/si5351v2.c src/i2cbb.c src/hpsdr_p1.c $(TEST_BUILD_DIR)/mongoose_daemon.o ft8_lib/libft8.a
+	$(CC) -std=gnu11 -O2 -g -Wall -Wno-unused-function $(DAEMON_INC) -o $@ \
+		$(DAEMON_SRCS) $(DAEMON_CORE_SRCS) src/sbitx_sound.c src/si5351v2.c src/i2cbb.c src/hpsdr_p1.c \
+		$(TEST_BUILD_DIR)/mongoose_daemon.o $(DAEMON_LIBS) -lwiringPi -lasound
 
 ifndef SBITX_DEBUG
 src/panadapter_fft.o: CFLAGS += -O3
@@ -59,7 +77,7 @@ endif
 clean:
 	-rm -f $(OBJECTS)
 	-rm -f *~ core *.core
-	-rm -f $(TARGET)
+	-rm -f $(TARGET) sbitxd sbitxd-mock
 	-rm -rf $(TEST_BUILD_DIR)
 
 $(TEST_BUILD_DIR):
@@ -92,17 +110,17 @@ test-c: $(TEST_C_BINS)
 	done; \
 	exit $$status
 
-test-integration:
+test-integration: sbitxd-mock
 	@if [ -x tests/integration/run.sh ]; then \
 		tests/integration/run.sh; \
 	else \
-		echo "=== test-integration: no integration harness yet (scheduled for Phase 1B) ==="; \
+		echo "=== test-integration: no integration harness yet ==="; \
 	fi
 
-test-ui:
+test-ui: sbitxd-mock
 	@if [ -x tests/e2e/run.sh ]; then \
 		tests/e2e/run.sh; \
 	else \
-		echo "=== test-ui: no E2E UI harness yet (scheduled for Phase 1B) ==="; \
+		echo "=== test-ui: no E2E UI harness yet ==="; \
 	fi
 
