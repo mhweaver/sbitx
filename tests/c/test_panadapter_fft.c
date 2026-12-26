@@ -42,11 +42,11 @@ static bool request_and_wait_frame(struct panadapter_fft *ctx,
                                    const struct panadapter_fft_config *cfg,
                                    struct panadapter_fft_frame *frame)
 {
+	panadapter_fft_request(ctx, cfg);
 	for (int attempt = 0; attempt < 200; attempt++) {
-		panadapter_fft_request(ctx, cfg);
 		if (panadapter_fft_get_frame(ctx, cfg, frame) && frame->count > 0)
 			return true;
-		usleep(5000);
+		usleep(2000);
 	}
 	return false;
 }
