@@ -276,15 +276,24 @@ export class PanadapterView {
   }
 
   pushFrame(frame) {
+    const a = typeof this.smoothAlpha === 'number' ? this.smoothAlpha : 0.38;
     if (!this.smoothBins || this.smoothBins.length !== frame.count || (this.lastFrame && this.lastFrame.vfoHz !== frame.vfoHz)) {
       this.smoothBins = new Float32Array(frame.bins);
     } else {
       for (let i = 0; i < frame.count; i++) {
-        this.smoothBins[i] = this.smoothBins[i] * 0.62 + frame.bins[i] * 0.38;
+        this.smoothBins[i] = this.smoothBins[i] * (1 - a) + frame.bins[i] * a;
       }
     }
+    if (this.autoScale === false) {
+      if (typeof this.manualMinDb === 'number') this.dbMin = this.manualMinDb;
+      if (typeof this.manualMaxDb === 'number') this.dbMax = Math.max(this.dbMin + 10, this.manualMaxDb);
+    } else {
+      this.dbMin = -118;
+      this.dbMax = -38;
+    }
     this.lastFrame = frame;
-    this._appendWaterfallRow(frame);
+    const spd = Math.max(1, Math.min(4, this.wfSpeed || 1));
+    for (let s = 0; s < spd; s++) this._appendWaterfallRow(frame);
     this.renderSpectrumAndRuler();
   }
 
@@ -323,21 +332,27 @@ export class PanadapterView {
     const h = this.wfH;
     const lut = PALETTES[this._activePaletteKey()] || PALETTES.icom;
 
-    // Always store full 48 kHz (-24k..+24k) in the offscreen waterfall history
-    // so dragging & pinching zooms/pans existing waterfall history with ZERO smear or blanking!
     const rowBytes = w * 4;
     const data = this.wfImg.data;
-    data.copyWithin(rowBytes, 0, rowBytes * (h - 1));
+    const up = this.panDir === 'up';
+    let targetOffset = 0;
+    if (up) {
+      data.copyWithin(0, rowBytes, rowBytes * h);
+      targetOffset = rowBytes * (h - 1);
+    } else {
+      data.copyWithin(rowBytes, 0, rowBytes * (h - 1));
+      targetOffset = 0;
+    }
 
     for (let x = 0; x < w; x++) {
       const hz = -24000 + (x / (w - 1)) * 48000;
       const dbm = this._binDbAtHz(frame, hz);
       const norm = Math.max(0, Math.min(1, (dbm - this.dbMin) / (this.dbMax - this.dbMin)));
       const ci = Math.min(255, Math.max(0, Math.round(norm * 255))) * 4;
-      data[x * 4 + 0] = lut[ci + 0];
-      data[x * 4 + 1] = lut[ci + 1];
-      data[x * 4 + 2] = lut[ci + 2];
-      data[x * 4 + 3] = 255;
+      data[targetOffset + x * 4 + 0] = lut[ci + 0];
+      data[targetOffset + x * 4 + 1] = lut[ci + 1];
+      data[targetOffset + x * 4 + 2] = lut[ci + 2];
+      data[targetOffset + x * 4 + 3] = 255;
     }
     this.wfOffCtx.putImageData(this.wfImg, 0, 0);
   }

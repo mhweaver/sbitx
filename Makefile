@@ -38,7 +38,7 @@ TEST_C_BINS = \
 DAEMON_SRCS = daemon/main.c daemon/ptt_watchdog.c daemon/radio_core.c \
 	daemon/ws_protocol.c daemon/rigctld.c
 DAEMON_INC = -Idaemon -Isrc -I. -Iclu/src $(GLIB_CFLAGS)
-DAEMON_CORE_SRCS = $(TEST_SDR_CORE_SRCS) src/modem_ft8.c $(CLU_SOURCES)
+DAEMON_CORE_SRCS = $(TEST_SDR_CORE_SRCS) src/modems.c src/modem_cw.c src/modem_ft8.c $(CLU_SOURCES)
 DAEMON_LIBS = $(FFTOBJ) ft8_lib/libft8.a -lsqlite3 -lfftw3 -lfftw3f -lssl -lcrypto $(GLIB_LIBS) -lm -pthread
 
 $(TARGET): $(OBJECTS) ft8_lib/libft8.a
@@ -55,9 +55,9 @@ sbitxd-mock: $(DAEMON_SRCS) $(DAEMON_CORE_SRCS) tests/c/mocks/mock_hal.c $(TEST_
 	$(CC) -std=gnu11 -O2 -g -Wall -Wno-unused-function -Itests/c/mocks/include $(DAEMON_INC) -o $@ \
 		$(DAEMON_SRCS) $(DAEMON_CORE_SRCS) tests/c/mocks/mock_hal.c $(TEST_BUILD_DIR)/mongoose_daemon.o $(DAEMON_LIBS)
 
-sbitxd: $(DAEMON_SRCS) $(DAEMON_CORE_SRCS) src/sbitx_sound.c src/si5351v2.c src/i2cbb.c src/hpsdr_p1.c $(TEST_BUILD_DIR)/mongoose_daemon.o ft8_lib/libft8.a
+sbitxd: $(DAEMON_SRCS) daemon/hw_bridge.c $(DAEMON_CORE_SRCS) src/sbitx_sound.c src/si5351v2.c src/i2cbb.c $(TEST_BUILD_DIR)/mongoose_daemon.o ft8_lib/libft8.a
 	$(CC) -std=gnu11 -O2 -g -Wall -Wno-unused-function $(DAEMON_INC) -o $@ \
-		$(DAEMON_SRCS) $(DAEMON_CORE_SRCS) src/sbitx_sound.c src/si5351v2.c src/i2cbb.c src/hpsdr_p1.c \
+		$(DAEMON_SRCS) daemon/hw_bridge.c $(DAEMON_CORE_SRCS) src/sbitx_sound.c src/si5351v2.c src/i2cbb.c \
 		$(TEST_BUILD_DIR)/mongoose_daemon.o $(DAEMON_LIBS) -lwiringPi -lasound
 
 ifndef SBITX_DEBUG

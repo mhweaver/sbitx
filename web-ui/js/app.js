@@ -69,6 +69,20 @@ class ConsoleApp {
     const getState = () => this.state;
     const getCapabilities = () => this.capabilities;
 
+    const handleAction = (action) => {
+      if (action === 'OPEN_KEYPAD') {
+        this.focusStrip.disarm();
+        this.topBar.toggleKeypad(true);
+      } else if (action === 'SNAP_PAN') {
+        this.panPanel.snapshotPng();
+        this._showAlert('PANADAPTER SNAPSHOT SAVED (PNG)');
+      } else if (action === 'ABORT_TX') {
+        this.client.send('tx.abort', {});
+        this.client.releasePtt();
+        this._showAlert('TX ABORTED (ESC)');
+      }
+    };
+
     this.topBar = new TopBarComponent({
       client: this.client,
       getState,
@@ -81,6 +95,7 @@ class ConsoleApp {
       },
       onToggleDashboard: () => this.docks && this.docks.toggleDashboard(),
       isDashboardOpen: () => Boolean(this.docks && this.docks.isDashboardOpen()),
+      onAction: handleAction,
     });
     this.focusStrip = new FocusStripComponent({
       client: this.client,
@@ -116,6 +131,7 @@ class ConsoleApp {
         this.openPickerTileId = tileId;
         this._renderDecks();
       },
+      onAction: handleAction,
     }));
 
     this.digiPanel = new DigiPanelComponent({
@@ -126,6 +142,7 @@ class ConsoleApp {
     this.logPanel = new LogPanelComponent({
       root: this.moduleRoots['LOG'],
       client: this.client,
+      getState,
     });
     this.cmdPanel = new CmdPanelComponent({
       root: this.moduleRoots['CMD'],
@@ -138,6 +155,8 @@ class ConsoleApp {
       settings: this.settings,
       onStyleChange: (style) => this.applyStyle(style),
       onPaletteChange: (pal) => this.panPanel.setPalette(pal),
+      onPanOptsChange: (opts) => this.panPanel.applyDisplayOpts(opts),
+      onSnapPan: () => handleAction('SNAP_PAN'),
       onRigProfileChange: (profile) => {
         this.rigId = profile;
         this.capabilities = capabilitiesForProfile(profile);
@@ -145,7 +164,11 @@ class ConsoleApp {
       },
       onReconnect: (url) => this.client.connect(url, this.settings.passkey),
     });
-    this.extPanel = new ExtPanelComponent({ root: this.moduleRoots['EXT'] });
+    this.extPanel = new ExtPanelComponent({
+      root: this.moduleRoots['EXT'],
+      client: this.client,
+      getState,
+    });
   }
 
   applyStyle(styleKey) {
@@ -198,6 +221,8 @@ class ConsoleApp {
         }
         this.panPanel.configureStream(1024);
         this.client.send('log.query', { limit: 50 });
+        this.client.send('eq.get', {});
+        this.client.send('macro.list', {});
         this.topBar.render(this.state, this.rigId);
         this._renderDecks();
         this.extPanel.render(this.rigId, this.capabilities);
@@ -222,6 +247,14 @@ class ConsoleApp {
         this.digiPanel.updateQueue(payload);
       } else if (type === 'log.results' && payload) {
         this.logPanel.setRows(payload.rows);
+      } else if (type === 'eq.state' && payload) {
+        this.settingsPanel.setEqState(payload);
+      } else if (type === 'macro.list' && payload) {
+        this.digiPanel.setMacroList(payload.files);
+      } else if (type === 'macro.data' && payload) {
+        this.digiPanel.setMacroData(payload.file, payload.macros);
+      } else if (type === 'swr.result' && payload) {
+        this.extPanel.setSwrResult(payload.points);
       } else if ((type === 'cmd.output' || type === 'cmd.reply') && payload && payload.text) {
         this.cmdPanel.appendLine(payload.text);
       } else if (type === 'ptt.watchdog_trip' && payload) {

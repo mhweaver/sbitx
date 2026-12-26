@@ -2,6 +2,8 @@
 #include "ptt_watchdog.h"
 #include "radio_core.h"
 
+#include <ctype.h>
+#include <dirent.h>
 #include <math.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -195,22 +197,48 @@ static void send_state_message(struct mg_connection *c, const char *msg_type)
 	radio_state_snapshot_t st;
 	radio_core_get_state(&st);
 	char utc[32], esc_call[64], esc_grid[32], esc_pota[64];
+	char esc_xota[32], esc_exch[64], esc_ftxcq[48], esc_qfull[48], esc_clk[32];
+	char esc_usbo[128], esc_usbi[128], esc_tel[256], esc_udpd[256], esc_adifd[256];
 	format_utc_iso(utc, sizeof(utc));
 	json_escape(st.mycall, esc_call, sizeof(esc_call));
 	json_escape(st.mygrid, esc_grid, sizeof(esc_grid));
 	json_escape(st.pota_ref, esc_pota, sizeof(esc_pota));
+	json_escape(st.xota, esc_xota, sizeof(esc_xota));
+	json_escape(st.sent_exchange, esc_exch, sizeof(esc_exch));
+	json_escape(st.ftx_cq, esc_ftxcq, sizeof(esc_ftxcq));
+	json_escape(st.ftx_queue_full, esc_qfull, sizeof(esc_qfull));
+	json_escape(st.ftx_click_behavior, esc_clk, sizeof(esc_clk));
+	json_escape(st.usb_audio_out, esc_usbo, sizeof(esc_usbo));
+	json_escape(st.usb_audio_in, esc_usbi, sizeof(esc_usbi));
+	json_escape(st.telnet_url, esc_tel, sizeof(esc_tel));
+	json_escape(st.udp_destinations, esc_udpd, sizeof(esc_udpd));
+	json_escape(st.adif_destinations, esc_adifd, sizeof(esc_adifd));
 
-	char buf[2048];
+	char buf[4096];
 	snprintf(buf, sizeof(buf),
 	         "{\"v\":1,\"type\":\"%s\",\"ts_ms\":%llu,\"payload\":{"
 	         "\"vfo_active\":\"%s\",\"vfo_a_hz\":%llu,\"vfo_b_hz\":%llu,"
-	         "\"vfo_a_mode\":\"%s\",\"vfo_b_mode\":\"%s\","
+	         "\"vfo_a_mode\":\"%s\",\"vfo_b_mode\":\"%s\",\"vfo_lock\":%s,"
 	         "\"freq_hz\":%llu,\"mode\":\"%s\",\"band\":\"%s\","
 	         "\"step_hz\":%d,\"bw_low_hz\":%d,\"bw_high_hz\":%d,"
-	         "\"af_gain\":%d,\"mute\":%s,\"if_gain\":%d,\"agc\":\"%s\","
+	         "\"af_gain\":%d,\"mute\":%s,\"rec\":%s,\"if_gain\":%d,\"agc\":\"%s\","
 	         "\"drive\":%d,\"mic_gain\":%d,\"comp\":%d,\"cessb\":%s,"
 	         "\"rit_on\":%s,\"rit_hz\":%d,\"split\":%s,"
-	         "\"nr\":%s,\"nb\":%s,\"notch_on\":%s,\"notch_hz\":%d,"
+	         "\"nr\":%s,\"nb\":%s,\"apf\":%s,\"apf_gain_db\":%d,\"apf_width_hz\":%d,"
+	         "\"txmon\":%d,\"sidetone\":%d,"
+	         "\"zerobeat\":%s,\"cw_decode\":%s,\"tx_eq\":%s,\"rx_eq\":%s,"
+	         "\"notch_on\":%s,\"notch_hz\":%d,\"notch_bw_hz\":%d,"
+	         "\"ctcss_tx\":\"%s\",\"ctcss_rx\":\"%s\","
+	         "\"dsp_threshold\":%d,\"dsp_interval\":%d,"
+	         "\"cw_input\":\"%s\",\"cw_delay_ms\":%d,\"zero_sens\":%d,\"bfo_offset_hz\":%d,"
+	         "\"tune_power\":%d,\"tune_duration_s\":%d,"
+	         "\"max_vswr\":%.1f,\"vswr_on\":%s,\"warn_voltage\":%.1f,\"crit_voltage\":%.1f,"
+	         "\"ftx_repeat\":%d,\"ftx_cq\":\"%s\",\"ftx_auto_freq\":%s,"
+	         "\"ftx_queue_max\":%d,\"ftx_queue_full\":\"%s\",\"ftx_click_behavior\":\"%s\","
+	         "\"recent_qso_age\":%d,\"xota\":\"%s\",\"sent_exchange\":\"%s\",\"contest_serial\":%d,"
+	         "\"usb_audio_out\":\"%s\",\"usb_audio_in\":\"%s\",\"telnet_url\":\"%s\","
+	         "\"udp_enable\":%s,\"udp_destinations\":\"%s\","
+	         "\"adif_enable\":%s,\"adif_destinations\":\"%s\","
 	         "\"squelch\":%d,\"wpm\":%d,\"pitch_hz\":%d,"
 	         "\"tx_pitch_hz\":%d,\"rx_pitch_hz\":%d,"
 	         "\"tx\":%s,\"tx_source\":\"%s\",\"tune\":%s,\"vswr_tripped\":%s,"
@@ -218,19 +246,177 @@ static void send_state_message(struct mg_connection *c, const char *msg_type)
 	         "\"watchdog_ms\":%u,\"utc\":\"%s\"}}",
 	         msg_type, (unsigned long long)ptt_wd_monotonic_ms(),
 	         st.vfo_active, (unsigned long long)st.vfo_a_hz, (unsigned long long)st.vfo_b_hz,
-	         st.vfo_a_mode, st.vfo_b_mode,
+	         st.vfo_a_mode, st.vfo_b_mode, st.vfo_lock ? "true" : "false",
 	         (unsigned long long)st.freq_hz, st.mode, st.band,
 	         st.step_hz, st.bw_low_hz, st.bw_high_hz,
-	         st.af_gain, st.mute ? "true" : "false", st.if_gain, st.agc,
+	         st.af_gain, st.mute ? "true" : "false", st.rec ? "true" : "false",
+	         st.if_gain, st.agc,
 	         st.drive, st.mic_gain, st.comp, st.cessb ? "true" : "false",
 	         st.rit_on ? "true" : "false", st.rit_hz, st.split ? "true" : "false",
 	         st.nr ? "true" : "false", st.nb ? "true" : "false",
-	         st.notch_on ? "true" : "false", st.notch_hz,
+	         st.apf ? "true" : "false", st.apf_gain_db, st.apf_width_hz,
+	         st.txmon, st.sidetone,
+	         st.zerobeat ? "true" : "false", st.cw_decode ? "true" : "false",
+	         st.tx_eq ? "true" : "false", st.rx_eq ? "true" : "false",
+	         st.notch_on ? "true" : "false", st.notch_hz, st.notch_bw_hz,
+	         st.ctcss_tx, st.ctcss_rx,
+	         st.dsp_threshold, st.dsp_interval,
+	         st.cw_input, st.cw_delay_ms, st.zero_sens, st.bfo_offset_hz,
+	         st.tune_power, st.tune_duration_s,
+	         st.max_vswr, st.vswr_on ? "true" : "false", st.warn_voltage, st.crit_voltage,
+	         st.ftx_repeat, esc_ftxcq, st.ftx_auto_freq ? "true" : "false",
+	         st.ftx_queue_max, esc_qfull, esc_clk,
+	         st.recent_qso_age, esc_xota, esc_exch, st.contest_serial,
+	         esc_usbo, esc_usbi, esc_tel,
+	         st.udp_enable ? "true" : "false", esc_udpd,
+	         st.adif_enable ? "true" : "false", esc_adifd,
 	         st.squelch, st.wpm, st.pitch_hz,
 	         st.tx_pitch_hz, st.rx_pitch_hz,
 	         st.tx ? "true" : "false", st.tx_source,
 	         st.tune ? "true" : "false", st.vswr_tripped ? "true" : "false",
 	         esc_call, esc_grid, esc_pota, st.watchdog_ms, utc);
+	ws_send_text(c, buf);
+}
+
+static void send_eq_state(struct mg_connection *c, const char *req_id)
+{
+	radio_eq_state_t eqs;
+	radio_core_get_eq(&eqs);
+	char esc_id[64];
+	json_escape(req_id ? req_id : "", esc_id, sizeof(esc_id));
+	char buf[2048];
+	int pos = snprintf(buf, sizeof(buf),
+		"{\"v\":1,\"type\":\"eq.state\",\"id\":\"%s\",\"ts_ms\":%llu,\"payload\":{"
+		"\"tx_enabled\":%s,\"rx_enabled\":%s,\"tx\":[",
+		esc_id, (unsigned long long)ptt_wd_monotonic_ms(),
+		eqs.tx_enabled ? "true" : "false", eqs.rx_enabled ? "true" : "false");
+	for (int i = 0; i < 5; i++) {
+		pos += snprintf(buf + pos, sizeof(buf) - (size_t)pos,
+			"%s{\"freq\":%.0f,\"gain\":%.1f,\"bw\":%.1f}",
+			i > 0 ? "," : "", eqs.tx_bands[i].freq_hz,
+			eqs.tx_bands[i].gain_db, eqs.tx_bands[i].bandwidth);
+	}
+	pos += snprintf(buf + pos, sizeof(buf) - (size_t)pos, "],\"rx\":[");
+	for (int i = 0; i < 5; i++) {
+		pos += snprintf(buf + pos, sizeof(buf) - (size_t)pos,
+			"%s{\"freq\":%.0f,\"gain\":%.1f,\"bw\":%.1f}",
+			i > 0 ? "," : "", eqs.rx_bands[i].freq_hz,
+			eqs.rx_bands[i].gain_db, eqs.rx_bands[i].bandwidth);
+	}
+	snprintf(buf + pos, sizeof(buf) - (size_t)pos, "]}}");
+	ws_send_text(c, buf);
+}
+
+static bool valid_mc_name(const char *name)
+{
+	if (!name || !name[0] || strstr(name, "..") || strchr(name, '/') || strchr(name, '\\'))
+		return false;
+	size_t len = strlen(name);
+	return len >= 4 && !strcasecmp(name + len - 3, ".mc");
+}
+
+static const char *find_macro_dir(char *buf, size_t sz)
+{
+	DIR *d = opendir("web");
+	if (d) { closedir(d); snprintf(buf, sz, "web"); return buf; }
+	const char *home = getenv("HOME");
+	if (home && home[0]) {
+		snprintf(buf, sz, "%s/sbitx/web", home);
+		d = opendir(buf);
+		if (d) { closedir(d); return buf; }
+	}
+	snprintf(buf, sz, ".");
+	return buf;
+}
+
+static void send_macro_list(struct mg_connection *c, const char *req_id)
+{
+	char dirpath[256];
+	find_macro_dir(dirpath, sizeof(dirpath));
+	char esc_id[64];
+	json_escape(req_id ? req_id : "", esc_id, sizeof(esc_id));
+	char buf[2048];
+	int pos = snprintf(buf, sizeof(buf),
+		"{\"v\":1,\"type\":\"macro.list\",\"id\":\"%s\",\"ts_ms\":%llu,\"payload\":{\"files\":[",
+		esc_id, (unsigned long long)ptt_wd_monotonic_ms());
+	DIR *d = opendir(dirpath);
+	int count = 0;
+	if (d) {
+		struct dirent *ent;
+		while ((ent = readdir(d)) != NULL) {
+			if (valid_mc_name(ent->d_name) && (size_t)pos < sizeof(buf) - 128) {
+				char esc_n[96];
+				json_escape(ent->d_name, esc_n, sizeof(esc_n));
+				pos += snprintf(buf + pos, sizeof(buf) - (size_t)pos,
+					"%s\"%s\"", count > 0 ? "," : "", esc_n);
+				count++;
+			}
+		}
+		closedir(d);
+	}
+	snprintf(buf + pos, sizeof(buf) - (size_t)pos, "]}}");
+	ws_send_text(c, buf);
+}
+
+static void send_macro_file(struct mg_connection *c, const char *req_id, const char *filename)
+{
+	if (!valid_mc_name(filename)) {
+		send_error(c, req_id, "INVALID_PARAM", "Invalid macro filename");
+		return;
+	}
+	char dirpath[256], full[512];
+	find_macro_dir(dirpath, sizeof(dirpath));
+	snprintf(full, sizeof(full), "%s/%s", dirpath, filename);
+
+	char labels[12][32];
+	char texts[12][160];
+	memset(labels, 0, sizeof(labels));
+	memset(texts, 0, sizeof(texts));
+
+	FILE *f = fopen(full, "r");
+	if (f) {
+		char line[256];
+		while (fgets(line, sizeof(line), f)) {
+			size_t n = strlen(line);
+			while (n > 0 && (line[n - 1] == '\r' || line[n - 1] == '\n'))
+				line[--n] = '\0';
+			if (line[0] != 'F' && line[0] != 'f')
+				continue;
+			int idx = atoi(line + 1);
+			if (idx < 1 || idx > 12)
+				continue;
+			char *comma = strchr(line, ',');
+			if (!comma)
+				continue;
+			*comma = '\0';
+			char *lbl = line + 1;
+			while (*lbl && isdigit((unsigned char)*lbl)) lbl++;
+			while (*lbl == ' ' || *lbl == '\t') lbl++;
+			char *txt = comma + 1;
+			while (*txt == ' ' || *txt == '\t') txt++;
+			snprintf(labels[idx - 1], sizeof(labels[idx - 1]), "%s", lbl);
+			snprintf(texts[idx - 1], sizeof(texts[idx - 1]), "%s", txt);
+		}
+		fclose(f);
+	}
+
+	char esc_id[64], esc_fn[96];
+	json_escape(req_id ? req_id : "", esc_id, sizeof(esc_id));
+	json_escape(filename, esc_fn, sizeof(esc_fn));
+	char buf[4096];
+	int pos = snprintf(buf, sizeof(buf),
+		"{\"v\":1,\"type\":\"macro.data\",\"id\":\"%s\",\"ts_ms\":%llu,"
+		"\"payload\":{\"file\":\"%s\",\"macros\":[",
+		esc_id, (unsigned long long)ptt_wd_monotonic_ms(), esc_fn);
+	for (int i = 0; i < 12; i++) {
+		char el[64], et[320];
+		json_escape(labels[i], el, sizeof(el));
+		json_escape(texts[i], et, sizeof(et));
+		pos += snprintf(buf + pos, sizeof(buf) - (size_t)pos,
+			"%s{\"key\":\"F%d\",\"label\":\"%s\",\"text\":\"%s\"}",
+			i > 0 ? "," : "", i + 1, el, et);
+	}
+	snprintf(buf + pos, sizeof(buf) - (size_t)pos, "]}}");
 	ws_send_text(c, buf);
 }
 
@@ -429,7 +615,7 @@ static void handle_ws_json(ws_client_t *cl, struct mg_str json)
 
 		char esc_id[64];
 		json_escape(req_id ? req_id : "", esc_id, sizeof(esc_id));
-		char welcome[1024];
+		char welcome[1536];
 		snprintf(welcome, sizeof(welcome),
 			"{\"v\":1,\"type\":\"session.welcome\",\"id\":\"%s\",\"ts_ms\":%llu,\"payload\":{"
 			"\"session_id\":\"%s\",\"rig_id\":\"sbitx\",\"rig_version\":\"%s\","
@@ -438,8 +624,11 @@ static void handle_ws_json(ws_client_t *cl, struct mg_str json)
 			"\"capabilities\":{\"rx_panadapter\":true,\"tx_panadapter\":true,"
 			"\"panadapter_history\":true,\"audio_rx\":true,\"audio_tx\":true,"
 			"\"ftx_queue\":true,\"rigctld\":true,\"tci\":false,"
-			"\"controls\":[\"BAND\",\"MODE\",\"STEP\",\"BW\",\"AF\",\"MUTE\",\"AGC\",\"RIT\",\"SPLIT\","
-			"\"NR\",\"NB\",\"NOTCH\",\"LOW\",\"HIGH\",\"WPM\",\"PITCH\",\"A/B\","
+			"\"controls\":[\"BAND\",\"MODE\",\"STEP\",\"BW\",\"AF\",\"MUTE\",\"REC\",\"AGC\",\"RIT\",\"SPLIT\","
+			"\"NR\",\"NB\",\"NOTCH\",\"NOTCH_BW\",\"APF\",\"APF_GAIN\",\"APF_WIDTH\","
+			"\"LOW\",\"HIGH\",\"WPM\",\"PITCH\",\"SIDETONE\",\"TXMON\",\"ZEROBEAT\",\"DECODE\","
+			"\"TXEQ\",\"RXEQ\",\"A/B\",\"VFOLK\",\"PAD\",\"CTCSS_TX\",\"CTCSS_RX\","
+			"\"CW_INPUT\",\"CW_DELAY\",\"BFO\",\"TNPWR\",\"TNDUR\",\"SNAP\",\"ESC\","
 			"\"IF\",\"DRIVE\",\"MIC\",\"COMP\",\"CESSB\",\"SQUELCH\",\"TUNE\"]}}}",
 			esc_id, (unsigned long long)ptt_wd_monotonic_ms(),
 			cl->session_id, VER_STR,
@@ -541,6 +730,7 @@ static void handle_ws_json(ws_client_t *cl, struct mg_str json)
 		if (mg_json_get_num(json, "$.payload.step_hz", &dval)) radio_core_set_step((int)llround(dval));
 		if (mg_json_get_num(json, "$.payload.af_gain", &dval)) radio_core_set_af_gain((int)llround(dval));
 		if (mg_json_get_bool(json, "$.payload.mute", &bval)) radio_core_set_mute(bval);
+		if (mg_json_get_bool(json, "$.payload.rec", &bval)) radio_core_set_rec(bval);
 		if (mg_json_get_num(json, "$.payload.if_gain", &dval)) radio_core_set_if_gain((int)llround(dval));
 		if ((sval = mg_json_get_str(json, "$.payload.agc")) != NULL) { radio_core_set_agc(sval); free(sval); }
 		if (mg_json_get_num(json, "$.payload.drive", &dval)) radio_core_set_drive((int)llround(dval));
@@ -558,6 +748,13 @@ static void handle_ws_json(ws_client_t *cl, struct mg_str json)
 		if (mg_json_get_bool(json, "$.payload.split", &bval)) radio_core_set_split(bval);
 		if (mg_json_get_bool(json, "$.payload.nr", &bval)) radio_core_set_nr(bval);
 		if (mg_json_get_bool(json, "$.payload.nb", &bval)) radio_core_set_nb(bval);
+		if (mg_json_get_bool(json, "$.payload.apf", &bval)) radio_core_set_apf(bval);
+		if (mg_json_get_num(json, "$.payload.txmon", &dval)) radio_core_set_txmon((int)llround(dval));
+		if (mg_json_get_num(json, "$.payload.sidetone", &dval)) radio_core_set_sidetone((int)llround(dval));
+		if (mg_json_get_bool(json, "$.payload.zerobeat", &bval)) radio_core_set_zerobeat(bval);
+		if (mg_json_get_bool(json, "$.payload.cw_decode", &bval)) radio_core_set_cw_decode(bval);
+		if (mg_json_get_bool(json, "$.payload.tx_eq", &bval)) radio_core_set_tx_eq(bval);
+		if (mg_json_get_bool(json, "$.payload.rx_eq", &bval)) radio_core_set_rx_eq(bval);
 
 		bool notch_on = cur.notch_on;
 		int notch_hz = cur.notch_hz;
@@ -565,6 +762,86 @@ static void handle_ws_json(ws_client_t *cl, struct mg_str json)
 		if (mg_json_get_bool(json, "$.payload.notch_on", &bval)) { notch_on = bval; notch_chg = true; }
 		if (mg_json_get_num(json, "$.payload.notch_hz", &dval)) { notch_hz = (int)llround(dval); notch_chg = true; }
 		if (notch_chg) radio_core_set_notch(notch_on, notch_hz);
+
+		if (mg_json_get_bool(json, "$.payload.vfo_lock", &bval)) radio_core_set_vfo_lock(bval);
+		if (mg_json_get_num(json, "$.payload.notch_bw_hz", &dval)) radio_core_set_notch_bw((int)llround(dval));
+
+		int apf_g = cur.apf_gain_db, apf_w = cur.apf_width_hz;
+		bool apf_p_chg = false;
+		if (mg_json_get_num(json, "$.payload.apf_gain_db", &dval)) { apf_g = (int)llround(dval); apf_p_chg = true; }
+		if (mg_json_get_num(json, "$.payload.apf_width_hz", &dval)) { apf_w = (int)llround(dval); apf_p_chg = true; }
+		if (apf_p_chg) radio_core_set_apf_params(apf_g, apf_w);
+
+		char *ctx = mg_json_get_str(json, "$.payload.ctcss_tx");
+		char *crx = mg_json_get_str(json, "$.payload.ctcss_rx");
+		if (ctx || crx) radio_core_set_ctcss(ctx, crx);
+		free(ctx); free(crx);
+
+		int dsp_th = -1, dsp_iv = -1;
+		if (mg_json_get_num(json, "$.payload.dsp_threshold", &dval)) dsp_th = (int)llround(dval);
+		if (mg_json_get_num(json, "$.payload.dsp_interval", &dval)) dsp_iv = (int)llround(dval);
+		if (dsp_th >= 0 || dsp_iv >= 0) radio_core_set_dsp_params(dsp_th, dsp_iv);
+
+		char *cwi = mg_json_get_str(json, "$.payload.cw_input");
+		int cwd = -1;
+		if (mg_json_get_num(json, "$.payload.cw_delay_ms", &dval)) cwd = (int)llround(dval);
+		if (cwi || cwd >= 0) radio_core_set_cw_params(cwi, cwd);
+		free(cwi);
+
+		if (mg_json_get_num(json, "$.payload.zero_sens", &dval)) radio_core_set_zero_sens((int)llround(dval));
+		if (mg_json_get_num(json, "$.payload.bfo_offset_hz", &dval)) radio_core_set_bfo_offset((int)llround(dval));
+
+		int tpwr = -1, tdur = -1;
+		if (mg_json_get_num(json, "$.payload.tune_power", &dval)) tpwr = (int)llround(dval);
+		if (mg_json_get_num(json, "$.payload.tune_duration_s", &dval)) tdur = (int)llround(dval);
+		if (tpwr >= 0 || tdur >= 0) radio_core_set_tune_params(tpwr, tdur);
+
+		double max_swr = cur.max_vswr;
+		bool swr_en = cur.vswr_on, swr_rst = false, swr_chg = false;
+		if (mg_json_get_num(json, "$.payload.max_vswr", &dval)) { max_swr = dval; swr_chg = true; }
+		if (mg_json_get_bool(json, "$.payload.vswr_on", &bval)) { swr_en = bval; swr_chg = true; }
+		if (mg_json_get_bool(json, "$.payload.vswr_reset", &bval) && bval) { swr_rst = true; swr_chg = true; }
+		if (swr_chg) radio_core_set_vswr_params(max_swr, swr_en, swr_rst);
+
+		double warn_v = -1.0, crit_v = -1.0;
+		if (mg_json_get_num(json, "$.payload.warn_voltage", &dval)) warn_v = dval;
+		if (mg_json_get_num(json, "$.payload.crit_voltage", &dval)) crit_v = dval;
+		if (warn_v > 0.0 || crit_v > 0.0) radio_core_set_voltage_limits(warn_v, crit_v);
+
+		int ftx_rep = -1, ftx_af = -1, ftx_qmax = -1, ftx_age = -1;
+		char *ftx_cq = mg_json_get_str(json, "$.payload.ftx_cq");
+		char *ftx_qf = mg_json_get_str(json, "$.payload.ftx_queue_full");
+		char *ftx_cb = mg_json_get_str(json, "$.payload.ftx_click_behavior");
+		if (mg_json_get_num(json, "$.payload.ftx_repeat", &dval)) ftx_rep = (int)llround(dval);
+		if (mg_json_get_bool(json, "$.payload.ftx_auto_freq", &bval)) ftx_af = bval ? 1 : 0;
+		if (mg_json_get_num(json, "$.payload.ftx_queue_max", &dval)) ftx_qmax = (int)llround(dval);
+		if (mg_json_get_num(json, "$.payload.recent_qso_age", &dval)) ftx_age = (int)llround(dval);
+		if (ftx_rep >= 0 || ftx_af >= 0 || ftx_qmax >= 0 || ftx_age >= 0 || ftx_cq || ftx_qf || ftx_cb)
+			radio_core_set_ftx_config(ftx_rep, ftx_cq, ftx_af, ftx_qmax, ftx_qf, ftx_cb, ftx_age);
+		free(ftx_cq); free(ftx_qf); free(ftx_cb);
+
+		char *xota = mg_json_get_str(json, "$.payload.xota");
+		char *sexch = mg_json_get_str(json, "$.payload.sent_exchange");
+		int cser = -1;
+		if (mg_json_get_num(json, "$.payload.contest_serial", &dval)) cser = (int)llround(dval);
+		if (xota || sexch || cser >= 0) radio_core_set_contest_meta(xota, sexch, cser);
+		free(xota); free(sexch);
+
+		char *usbo = mg_json_get_str(json, "$.payload.usb_audio_out");
+		char *usbi = mg_json_get_str(json, "$.payload.usb_audio_in");
+		char *telu = mg_json_get_str(json, "$.payload.telnet_url");
+		char *udpd = mg_json_get_str(json, "$.payload.udp_destinations");
+		char *adifd = mg_json_get_str(json, "$.payload.adif_destinations");
+		int udpe = -1, adife = -1;
+		if (mg_json_get_bool(json, "$.payload.udp_enable", &bval)) udpe = bval ? 1 : 0;
+		if (mg_json_get_bool(json, "$.payload.adif_enable", &bval)) adife = bval ? 1 : 0;
+		if (usbo || usbi || telu || udpd || adifd || udpe >= 0 || adife >= 0)
+			radio_core_set_net_audio_config(usbo, usbi, telu, udpe, udpd, adife, adifd);
+		free(usbo); free(usbi); free(telu); free(udpd); free(adifd);
+
+		char *newpk = mg_json_get_str(json, "$.payload.passkey");
+		if (newpk && newpk[0]) radio_core_set_passkey(newpk);
+		free(newpk);
 
 		if (mg_json_get_num(json, "$.payload.squelch", &dval)) radio_core_set_squelch((int)llround(dval));
 		if (mg_json_get_num(json, "$.payload.wpm", &dval)) radio_core_set_wpm((int)llround(dval));
@@ -621,6 +898,76 @@ static void handle_ws_json(ws_client_t *cl, struct mg_str json)
 			ws_send_text(cl->conn, resp);
 			free(cmd);
 		}
+	} else if (!strcmp(type, "eq.get")) {
+		send_eq_state(cl->conn, req_id);
+	} else if (!strcmp(type, "eq.set")) {
+		char *which = mg_json_get_str(json, "$.payload.which");
+		bool is_rx = (which && !strcasecmp(which, "rx"));
+		free(which);
+		long band = mg_json_get_long(json, "$.payload.band", -1);
+		double freq = 0, gain = 0, bw = 1.0;
+		if (band >= 0 && band < 5) {
+			radio_eq_state_t cur_eq;
+			radio_core_get_eq(&cur_eq);
+			const radio_eq_band_t *b = is_rx ? &cur_eq.rx_bands[band] : &cur_eq.tx_bands[band];
+			freq = b->freq_hz; gain = b->gain_db; bw = b->bandwidth;
+			mg_json_get_num(json, "$.payload.freq", &freq);
+			mg_json_get_num(json, "$.payload.gain", &gain);
+			mg_json_get_num(json, "$.payload.bw", &bw);
+			radio_core_set_eq_band(is_rx, (int)band, freq, gain, bw);
+		}
+		send_eq_state(cl->conn, req_id);
+	} else if (!strcmp(type, "cw.send")) {
+		char *text = mg_json_get_str(json, "$.payload.text");
+		if (text) {
+			radio_core_cw_send_text(text);
+			free(text);
+		}
+	} else if (!strcmp(type, "tx.abort")) {
+		radio_core_abort_all_tx();
+		broadcast_digi_queue_all();
+	} else if (!strcmp(type, "macro.list")) {
+		send_macro_list(cl->conn, req_id);
+	} else if (!strcmp(type, "macro.load")) {
+		char *fn = mg_json_get_str(json, "$.payload.file");
+		send_macro_file(cl->conn, req_id, fn ? fn : "CW1.mc");
+		free(fn);
+	} else if (!strcmp(type, "macro.save")) {
+		char *fn = mg_json_get_str(json, "$.payload.file");
+		char *content = mg_json_get_str(json, "$.payload.content");
+		if (fn && content && valid_mc_name(fn)) {
+			char dirpath[256], full[512];
+			find_macro_dir(dirpath, sizeof(dirpath));
+			snprintf(full, sizeof(full), "%s/%s", dirpath, fn);
+			FILE *f = fopen(full, "w");
+			if (f) { fputs(content, f); fclose(f); }
+			send_macro_file(cl->conn, req_id, fn);
+		} else {
+			send_error(cl->conn, req_id, "INVALID_PARAM", "Invalid macro save request");
+		}
+		free(fn); free(content);
+	} else if (!strcmp(type, "swr.sweep")) {
+		double start_hz = 14000000.0, stop_hz = 14350000.0;
+		mg_json_get_num(json, "$.payload.start_hz", &start_hz);
+		mg_json_get_num(json, "$.payload.stop_hz", &stop_hz);
+		long steps = mg_json_get_long(json, "$.payload.steps", 21);
+		radio_swr_point_t pts[64];
+		int n = radio_core_swr_sweep((uint64_t)llround(start_hz), (uint64_t)llround(stop_hz),
+		                             (int)steps, pts, 64);
+		char esc_id[64];
+		json_escape(req_id ? req_id : "", esc_id, sizeof(esc_id));
+		char resp[4096];
+		int pos = snprintf(resp, sizeof(resp),
+			"{\"v\":1,\"type\":\"swr.result\",\"id\":\"%s\",\"ts_ms\":%llu,\"payload\":{\"points\":[",
+			esc_id, (unsigned long long)ptt_wd_monotonic_ms());
+		for (int i = 0; i < n && (size_t)pos < sizeof(resp) - 96; i++) {
+			pos += snprintf(resp + pos, sizeof(resp) - (size_t)pos,
+				"%s{\"freq_hz\":%llu,\"vswr\":%.2f,\"fwd_w\":%.1f}",
+				i > 0 ? "," : "", (unsigned long long)pts[i].freq_hz,
+				pts[i].vswr, pts[i].fwd_watts);
+		}
+		snprintf(resp + pos, sizeof(resp) - (size_t)pos, "]}}");
+		ws_send_text(cl->conn, resp);
 	} else if (!strcmp(type, "digi.click_row")) {
 		long row = mg_json_get_long(json, "$.payload.row", 0);
 		if (row > 0) {
@@ -676,15 +1023,26 @@ static void handle_ws_json(ws_client_t *cl, struct mg_str json)
 		char *call = mg_json_get_str(json, "$.payload.call");
 		char *grid = mg_json_get_str(json, "$.payload.grid");
 		char *sent = mg_json_get_str(json, "$.payload.rst_sent");
+		char *exchs = mg_json_get_str(json, "$.payload.exch_sent");
 		char *rcvd = mg_json_get_str(json, "$.payload.rst_rcvd");
+		char *mode = mg_json_get_str(json, "$.payload.mode");
 		char *comm = mg_json_get_str(json, "$.payload.comments");
+		double fhz = 0;
+		mg_json_get_num(json, "$.payload.freq_hz", &fhz);
 		if (call && call[0]) {
-			logbook_add(call, sent ? sent : "59", "", rcvd ? rcvd : "59",
-			            grid ? grid : "", 0, 10, "", "", comm ? comm : "");
+			radio_core_log_add_manual(call, sent ? sent : "59", exchs ? exchs : "",
+			                          rcvd ? rcvd : "59", grid ? grid : "",
+			                          fhz > 0 ? (uint64_t)llround(fhz) : 0,
+			                          mode, comm ? comm : "");
 		} else {
 			radio_core_digi_log_qso();
 		}
-		free(call); free(grid); free(sent); free(rcvd); free(comm);
+		free(call); free(grid); free(sent); free(exchs); free(rcvd); free(mode); free(comm);
+		send_log_results(cl->conn, req_id, NULL, 0, 50);
+	} else if (!strcmp(type, "log.delete")) {
+		long id = mg_json_get_long(json, "$.payload.id", 0);
+		if (id > 0)
+			radio_core_log_delete((int)id);
 		send_log_results(cl->conn, req_id, NULL, 0, 50);
 	} else {
 		send_error(cl->conn, req_id, "INVALID_PARAM", "Unknown message type");

@@ -5,7 +5,7 @@
 import { TILE_DEFS } from '../state.js';
 
 export class SoftkeyDeckComponent {
-  constructor({ root, deckName, client, getState, getCapabilities, getArmedId, getOpenPickerId, onArmFocus, onTogglePicker }) {
+  constructor({ root, deckName, client, getState, getCapabilities, getArmedId, getOpenPickerId, onArmFocus, onTogglePicker, onAction }) {
     this.root = root;
     this.deckName = deckName;
     this.client = client;
@@ -15,6 +15,7 @@ export class SoftkeyDeckComponent {
     this.getOpenPickerId = getOpenPickerId;
     this.onArmFocus = onArmFocus;
     this.onTogglePicker = onTogglePicker;
+    this.onAction = onAction || (() => {});
 
     this.root.dataset.deckName = deckName;
     this.root.innerHTML = `
@@ -43,6 +44,7 @@ export class SoftkeyDeckComponent {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'bevel-key';
+      if (tile.id === 'ESC') btn.classList.add('tx-key');
       btn.dataset.tileId = tile.id;
       const rawVal = tile.get(state);
       const disp = tile.fmt ? tile.fmt(rawVal) : `${rawVal}${tile.unit ? tile.unit : ''}`;
@@ -68,6 +70,8 @@ export class SoftkeyDeckComponent {
           tile.set(next, this.client, this.getState());
         } else if (tile.kind === 'PICKER') {
           this.onTogglePicker(openPickerId === tile.id ? null : tile.id);
+        } else if (tile.kind === 'ACTION') {
+          this.onAction(tile.action, tile);
         }
       });
       grid.appendChild(btn);

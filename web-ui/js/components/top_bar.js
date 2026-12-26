@@ -17,6 +17,7 @@ export class TopBarComponent {
     onArmFocus,
     onToggleDashboard,
     isDashboardOpen,
+    onAction,
   }) {
     this.client = client;
     this.getState = getState;
@@ -25,10 +26,13 @@ export class TopBarComponent {
     this.onArmFocus = onArmFocus || (() => {});
     this.onToggleDashboard = onToggleDashboard || (() => {});
     this.isDashboardOpen = isDashboardOpen || (() => false);
+    this.onAction = onAction || (() => {});
 
     this.items = this._loadItems();
     this.editorOpen = false;
     this.openPickerId = null;
+    this.keypadOpen = false;
+    this.keypadBuf = '';
     this._stripKey = '';
     this._lastState = null;
     this._lastRigId = 'sbitx';
@@ -88,6 +92,7 @@ export class TopBarComponent {
     vfoA.addEventListener('wheel', (ev) => {
       ev.preventDefault();
       const s = this.getState();
+      if (s.vfo_lock) return;
       const dir = ev.deltaY < 0 ? 1 : -1;
       const step = s.step_hz || 100;
       this.client.send('rig.set', { freq_hz: Math.max(500000, s.freq_hz + dir * step) });
@@ -95,14 +100,18 @@ export class TopBarComponent {
 
     let dragStartX = null;
     let dragStartFreq = 0;
+    let didDrag = false;
     vfoA.addEventListener('pointerdown', (ev) => {
       dragStartX = ev.clientX;
       dragStartFreq = this.getState().freq_hz;
+      didDrag = false;
       vfoA.setPointerCapture(ev.pointerId);
     });
     vfoA.addEventListener('pointermove', (ev) => {
       if (dragStartX === null) return;
+      if (Math.abs(ev.clientX - dragStartX) > 6) didDrag = true;
       const s = this.getState();
+      if (s.vfo_lock) return;
       const steps = Math.trunc((ev.clientX - dragStartX) / 10);
       if (steps !== 0) {
         const nextF = Math.max(500000, dragStartFreq + steps * (s.step_hz || 100));
@@ -111,9 +120,14 @@ export class TopBarComponent {
         }
       }
     });
-    const endDrag = () => { dragStartX = null; };
+    const endDrag = () => {
+      if (dragStartX !== null && !didDrag) {
+        this.toggleKeypad();
+      }
+      dragStartX = null;
+    };
     vfoA.addEventListener('pointerup', endDrag);
-    vfoA.addEventListener('pointercancel', endDrag);
+    vfoA.addEventListener('pointercancel', () => { dragStartX = null; });
 
     document.getElementById('vfo-b-btn').addEventListener('click', () => {
       this.client.send('rig.set', { vfo_swap: true });
@@ -133,7 +147,11 @@ export class TopBarComponent {
     if (editBtn) {
       editBtn.addEventListener('click', () => {
         this.editorOpen = !this.editorOpen;
-        if (this.editorOpen) this.openPickerId = null;
+        if (this.editorOpen) {
+          this.openPickerId = null;
+          this.keypadOpen = false;
+          this._renderKeypad();
+        }
         this._renderEditor();
         this._renderPickerOverlay();
         editBtn.classList.toggle('active', this.editorOpen);
@@ -142,7 +160,10 @@ export class TopBarComponent {
 
     window.addEventListener('keydown', (ev) => {
       if (ev.key === 'Escape') {
-        if (this.editorOpen) {
+        if (this.keypadOpen) {
+          this.keypadOpen = false;
+          this._renderKeypad();
+        } else if (this.editorOpen) {
           this.editorOpen = false;
           this._renderEditor();
           if (editBtn) editBtn.classList.remove('active');
@@ -155,8 +176,77 @@ export class TopBarComponent {
     });
   }
 
+  toggleKeypad(forceState) {
+    const next = typeof forceState === 'boolean' ? forceState : !this.keypadOpen;
+    if (next) {
+      this.closeOverlays();
+      this.keypadOpen = true;
+      this.keypadBuf = '';
+    } else {
+      this.keypadOpen = false;
+    }
+    this._renderKeypad();
+  }
+
+  _renderKeypad() {
+    const el = document.getElementById('freq-keypad-overlay');
+    if (!el) return;
+    if (!this.keypadOpen) {
+      el.hidden = true;
+      el.innerHTML = '';
+      return;
+    }
+    el.hidden = false;
+    const disp = this.keypadBuf || ((this.getState().freq_hz || 14074000) / 1000).toFixed(2);
+    el.innerHTML = `
+      <div class="topbar-editor-hdr">
+        <span>DIRECT FREQUENCY ENTRY (kHz or MHz)</span>
+        <div class="topbar-editor-actions">
+          <button type="button" class="mini-btn" id="kp-close">✕</button>
+        </div>
+      </div>
+      <div class="kp-display">${disp} <span style="font-size:11px;color:var(--text-muted);">${this.keypadBuf ? '' : 'kHz'}</span></div>
+      <div class="kp-grid">
+        ${['7','8','9','4','5','6','1','2','3','.','0','⌫'].map((k) => `<button type="button" class="mini-btn kp-key" data-kp="${k}">${k}</button>`).join('')}
+      </div>
+      <div class="digi-controls-row" style="margin-top:6px;">
+        <button type="button" class="mini-btn" id="kp-clr">CLR</button>
+        <button type="button" class="mini-btn on" id="kp-khz">SET kHz</button>
+        <button type="button" class="mini-btn on" id="kp-mhz">SET MHz</button>
+      </div>
+    `;
+    el.querySelector('#kp-close').addEventListener('click', () => this.toggleKeypad(false));
+    el.querySelector('#kp-clr').addEventListener('click', () => { this.keypadBuf = ''; this._renderKeypad(); });
+    el.querySelectorAll('[data-kp]').forEach((b) => {
+      b.addEventListener('click', () => {
+        const k = b.dataset.kp;
+        if (k === '⌫') this.keypadBuf = this.keypadBuf.slice(0, -1);
+        else if (k === '.' && this.keypadBuf.includes('.')) return;
+        else if (this.keypadBuf.length < 10) this.keypadBuf += k;
+        this._renderKeypad();
+      });
+    });
+    const commit = (mult) => {
+      const val = parseFloat(this.keypadBuf);
+      if (Number.isFinite(val) && val > 0) {
+        const hz = Math.round(val * mult);
+        if (hz >= 500000 && hz <= 32000000) {
+          this.client.send('rig.set', { freq_hz: hz });
+        }
+      }
+      this.toggleKeypad(false);
+    };
+    el.querySelector('#kp-khz').addEventListener('click', () => commit(1000));
+    el.querySelector('#kp-mhz').addEventListener('click', () => commit(1000000));
+  }
+
   closeOverlays() {
     let changed = false;
+    if (this.keypadOpen) {
+      this.keypadOpen = false;
+      this._renderKeypad();
+      changed = true;
+    }
     if (this.editorOpen) {
       this.editorOpen = false;
       this._renderEditor();
@@ -256,6 +346,9 @@ export class TopBarComponent {
       this.openPickerId = (this.openPickerId === tile.id) ? null : tile.id;
       this._renderPickerOverlay();
       this._syncQuickStripStates();
+    } else if (tile.kind === 'ACTION') {
+      this.closeOverlays();
+      this.onAction(tile.action, tile);
     }
   }
 
@@ -499,6 +592,8 @@ export class TopBarComponent {
     ritFlag.classList.toggle('on', Boolean(state.rit_on));
     ritFlag.textContent = state.rit_on ? `RIT ${state.rit_hz >= 0 ? '+' : ''}${state.rit_hz}` : 'RIT';
     document.getElementById('flag-split').classList.toggle('on', Boolean(state.split));
+    const lockFlag = document.getElementById('flag-lock');
+    if (lockFlag) lockFlag.classList.toggle('on', Boolean(state.vfo_lock));
 
     this._renderQuickStrip();
     if (this.openPickerId) this._renderPickerOverlay();

@@ -12,6 +12,26 @@ export const TOP_SPECIAL_ITEMS = [
   { id: 'TX',   label: 'TX',   topLabel: 'PTT',     desc: 'PTT Transmit with Watchdog' },
 ];
 
+export const CTCSS_TONES = [
+  'OFF', '67.0', '71.9', '74.4', '77.0', '79.7', '82.5', '85.4', '88.5',
+  '91.5', '94.8', '97.4', '100.0', '103.5', '107.2', '110.9', '114.8',
+  '118.8', '123.0', '127.3', '131.8', '136.5', '141.3', '146.2', '151.4',
+  '156.7', '162.2', '167.9', '173.8', '179.9', '186.2', '192.8', '203.5',
+  '210.7', '218.1', '225.7', '233.6', '241.8', '250.3',
+];
+
+export const BAND_EDGES = {
+  '80M': [3500000, 4000000],
+  '60M': [5330000, 5405000],
+  '40M': [7000000, 7300000],
+  '30M': [10100000, 10150000],
+  '20M': [14000000, 14350000],
+  '17M': [18068000, 18168000],
+  '15M': [21000000, 21450000],
+  '12M': [24890000, 24990000],
+  '10M': [28000000, 29700000],
+};
+
 export const BAND_SPOTS = [
   { label: '80M FT8', freq: 3573000, mode: 'FT8' },
   { label: '40M CW',  freq: 7030000, mode: 'CW' },
@@ -30,6 +50,7 @@ export function createInitialRadioState() {
     vfo_b_hz: 7074000,
     vfo_a_mode: 'FT8',
     vfo_b_mode: 'FT8',
+    vfo_lock: false,
     freq_hz: 14074000,
     mode: 'FT8',
     band: '20M',
@@ -51,6 +72,8 @@ export function createInitialRadioState() {
     nr: false,
     nb: false,
     apf: false,
+    apf_gain_db: 6,
+    apf_width_hz: 60,
     txmon: 0,
     sidetone: 40,
     zerobeat: false,
@@ -59,6 +82,39 @@ export function createInitialRadioState() {
     rx_eq: false,
     notch_on: false,
     notch_hz: 1000,
+    notch_bw_hz: 100,
+    ctcss_tx: 'OFF',
+    ctcss_rx: 'OFF',
+    dsp_threshold: 50,
+    dsp_interval: 50,
+    cw_input: 'STRAIGHT',
+    cw_delay_ms: 300,
+    zero_sens: 5,
+    bfo_offset_hz: 0,
+    tune_power: 30,
+    tune_duration_s: 5,
+    max_vswr: 3.0,
+    vswr_on: true,
+    vswr_tripped: false,
+    warn_voltage: 11.5,
+    crit_voltage: 10.8,
+    ftx_repeat: 3,
+    ftx_cq: 'CQ',
+    ftx_auto_freq: false,
+    ftx_queue_max: 8,
+    ftx_queue_full: 'REJECT',
+    ftx_click_behavior: 'ENQUEUE',
+    recent_qso_age: 24,
+    xota: 'OFF',
+    sent_exchange: '',
+    contest_serial: 1,
+    usb_audio_out: '',
+    usb_audio_in: '',
+    telnet_url: 'dxc.nc7j.com:7373',
+    udp_enable: false,
+    udp_destinations: '',
+    adif_enable: false,
+    adif_destinations: '',
     squelch: 0,
     wpm: 18,
     pitch_hz: 700,
@@ -77,11 +133,16 @@ export function createInitialRadioState() {
 export function capabilitiesForProfile(profileId) {
   const base = [
     'BAND', 'MODE', 'STEP', 'BW', 'AF', 'MUTE', 'AGC', 'RIT', 'SPLIT',
-    'NR', 'NB', 'NOTCH', 'WPM', 'PITCH', 'A/B',
+    'NR', 'NB', 'NOTCH', 'WPM', 'PITCH', 'A/B', 'VFOLK', 'PAD', 'SNAP', 'ESC',
   ];
   const extra = profileId === 'qmx'
     ? ['ATT', 'QSK', 'PWR']
-    : ['IF', 'DRIVE', 'MIC', 'COMP', 'CESSB', 'SQUELCH', 'TUNE', 'REC', 'LOW', 'HIGH', 'APF', 'TXMON', 'SIDETONE', 'ZEROBEAT', 'DECODE', 'TXEQ', 'RXEQ'];
+    : [
+      'IF', 'DRIVE', 'MIC', 'COMP', 'CESSB', 'SQUELCH', 'TUNE', 'REC',
+      'LOW', 'HIGH', 'APF', 'APF_GAIN', 'APF_WIDTH', 'NOTCH_BW',
+      'TXMON', 'SIDETONE', 'ZEROBEAT', 'DECODE', 'TXEQ', 'RXEQ',
+      'CTCSS_TX', 'CTCSS_RX', 'CW_INPUT', 'CW_DELAY', 'BFO', 'TNPWR', 'TNDUR',
+    ];
   return new Set([...base, ...extra]);
 }
 
@@ -93,8 +154,8 @@ export function formatFreqHz(hz) {
   return `${String(mhz).padStart(2, '0')}.${String(khz).padStart(3, '0')}.${String(rem).padStart(3, '0')}`;
 }
 
-/* Declarative ui_tile_t softkey definitions modeled on sbitx_gtk.c
- * Types: PICKER (flat inline options), CYCLE (tap to step), FOCUS (arms contextual bottom strip)
+/* Declarative ui_tile_t softkey definitions covering 100% of legacy sbitx_gtk.c controls.
+ * Types: PICKER (flat inline options), CYCLE (tap to step), FOCUS (arms contextual bottom strip), ACTION (one-shot trigger)
  */
 export const TILE_DEFS = [
   { id: 'BAND',  deck: ['MAIN', 'ALL'], kind: 'PICKER', cap: 'BAND',  label: 'BAND',
@@ -107,6 +168,12 @@ export const TILE_DEFS = [
     options: ['10', '100', '500', '1000', '10000'],
     fmt: (v) => (Number(v) >= 1000 ? `${Number(v) / 1000}k` : `${v}Hz`),
     get: (s) => String(s.step_hz), set: (v, c) => c.send('rig.set', { step_hz: Number(v) }) },
+  { id: 'PAD',   deck: ['MAIN', 'ALL'], kind: 'ACTION', cap: 'PAD',   label: 'FREQ PAD',
+    get: () => 'KEYPAD', action: 'OPEN_KEYPAD' },
+  { id: 'VFOLK', deck: ['MAIN', 'ALL'], kind: 'CYCLE',  cap: 'VFOLK', label: 'VFO LK',
+    options: ['OFF', 'ON'],
+    get: (s) => (s.vfo_lock ? 'LOCK' : 'OFF'), isActive: (s) => Boolean(s.vfo_lock),
+    set: (v, c) => c.send('rig.set', { vfo_lock: v === 'ON' }) },
   { id: 'BW',    deck: ['MAIN', 'DSP/CW', 'ALL'], kind: 'FOCUS', cap: 'BW', label: 'BW',
     min: 100, max: 5000, step: 50, coarse: 250, unit: 'Hz',
     get: (s) => Math.max(100, (s.bw_high_hz || 3000) - (s.bw_low_hz || 200)),
@@ -152,6 +219,10 @@ export const TILE_DEFS = [
     options: ['OFF', 'ON'],
     get: (s) => (s.rec ? 'REC' : 'OFF'), isActive: (s) => Boolean(s.rec),
     set: (v, c) => c.send('rig.set', { rec: v === 'ON' }) },
+  { id: 'SNAP',  deck: ['MAIN', 'ALL'], kind: 'ACTION', cap: 'SNAP', label: 'SNAP',
+    get: () => 'PNG', action: 'SNAP_PAN' },
+  { id: 'ESC',   deck: ['MAIN', 'ALL'], kind: 'ACTION', cap: 'ESC', label: 'ABORT',
+    get: () => 'ESC', action: 'ABORT_TX' },
   { id: 'NR',    deck: ['DSP/CW', 'ALL'], kind: 'CYCLE', cap: 'NR', label: 'NR',
     options: ['OFF', 'ON'],
     get: (s) => (s.nr ? 'ON' : 'OFF'), isActive: (s) => s.nr,
@@ -165,10 +236,22 @@ export const TILE_DEFS = [
     get: (s) => s.notch_hz, isActive: (s) => s.notch_on,
     toggle: (c, s) => c.send('rig.set', { notch_on: !s.notch_on, notch_hz: s.notch_hz }),
     set: (v, c) => c.send('rig.set', { notch_on: true, notch_hz: v }) },
+  { id: 'NOTCH_BW', deck: ['DSP/CW', 'ALL'], kind: 'FOCUS', cap: 'NOTCH_BW', label: 'NTCH BW',
+    min: 10, max: 1000, step: 10, coarse: 50, unit: 'Hz',
+    get: (s) => s.notch_bw_hz ?? 100,
+    set: (v, c) => c.send('rig.set', { notch_bw_hz: v }) },
   { id: 'APF',   deck: ['DSP/CW', 'ALL'], kind: 'CYCLE', cap: 'APF', label: 'APF',
     options: ['OFF', 'ON'],
     get: (s) => (s.apf ? 'ON' : 'OFF'), isActive: (s) => Boolean(s.apf),
     set: (v, c) => c.send('rig.set', { apf: v === 'ON' }) },
+  { id: 'APF_GAIN', deck: ['DSP/CW', 'ALL'], kind: 'FOCUS', cap: 'APF_GAIN', label: 'APF GN',
+    min: 0, max: 15, step: 1, coarse: 3, unit: 'dB',
+    get: (s) => s.apf_gain_db ?? 6,
+    set: (v, c) => c.send('rig.set', { apf_gain_db: v }) },
+  { id: 'APF_WIDTH', deck: ['DSP/CW', 'ALL'], kind: 'FOCUS', cap: 'APF_WIDTH', label: 'APF WD',
+    min: 10, max: 500, step: 10, coarse: 50, unit: 'Hz',
+    get: (s) => s.apf_width_hz ?? 60,
+    set: (v, c) => c.send('rig.set', { apf_width_hz: v }) },
   { id: 'LOW',   deck: ['DSP/CW', 'ALL'], kind: 'FOCUS', cap: 'LOW', label: 'LOW',
     min: 50, max: 1500, step: 50, coarse: 150, unit: 'Hz',
     get: (s) => s.bw_low_hz || 200,
@@ -186,6 +269,13 @@ export const TILE_DEFS = [
   { id: 'SIDETONE', deck: ['DSP/CW', 'ALL'], kind: 'FOCUS', cap: 'SIDETONE', label: 'STONE',
     min: 0, max: 100, step: 2, coarse: 10, unit: '%',
     get: (s) => s.sidetone ?? 40, set: (v, c) => c.send('rig.set', { sidetone: v }) },
+  { id: 'CW_INPUT', deck: ['DSP/CW', 'ALL'], kind: 'CYCLE', cap: 'CW_INPUT', label: 'KEYER',
+    options: ['STRAIGHT', 'IAMBIC', 'IAMBICB'],
+    get: (s) => s.cw_input || 'STRAIGHT',
+    set: (v, c) => c.send('rig.set', { cw_input: v }) },
+  { id: 'CW_DELAY', deck: ['DSP/CW', 'ALL'], kind: 'FOCUS', cap: 'CW_DELAY', label: 'CW DLY',
+    min: 50, max: 1000, step: 25, coarse: 100, unit: 'ms',
+    get: (s) => s.cw_delay_ms ?? 300, set: (v, c) => c.send('rig.set', { cw_delay_ms: v }) },
   { id: 'TXMON', deck: ['DSP/CW', 'ALL'], kind: 'FOCUS', cap: 'TXMON', label: 'TXMON',
     min: 0, max: 100, step: 5, coarse: 20, unit: '%',
     get: (s) => s.txmon ?? 0, isActive: (s) => (s.txmon || 0) > 0,
@@ -214,6 +304,24 @@ export const TILE_DEFS = [
     min: 0, max: 20, step: 1, coarse: 4, unit: '',
     get: (s) => s.squelch, isActive: (s) => s.squelch > 0,
     set: (v, c) => c.send('rig.set', { squelch: v }) },
+  { id: 'CTCSS_TX', deck: ['DSP/CW', 'ALL'], kind: 'PICKER', cap: 'CTCSS_TX', label: 'CTCSS TX',
+    options: CTCSS_TONES,
+    get: (s) => s.ctcss_tx || 'OFF', isActive: (s) => (s.ctcss_tx || 'OFF') !== 'OFF',
+    set: (v, c) => c.send('rig.set', { ctcss_tx: v }) },
+  { id: 'CTCSS_RX', deck: ['DSP/CW', 'ALL'], kind: 'PICKER', cap: 'CTCSS_RX', label: 'CTCSS RX',
+    options: CTCSS_TONES,
+    get: (s) => s.ctcss_rx || 'OFF', isActive: (s) => (s.ctcss_rx || 'OFF') !== 'OFF',
+    set: (v, c) => c.send('rig.set', { ctcss_rx: v }) },
+  { id: 'BFO',   deck: ['DSP/CW', 'ALL'], kind: 'FOCUS', cap: 'BFO', label: 'BFO OFS',
+    min: -5000, max: 5000, step: 10, coarse: 100, unit: 'Hz',
+    get: (s) => s.bfo_offset_hz ?? 0, isActive: (s) => (s.bfo_offset_hz || 0) !== 0,
+    set: (v, c) => c.send('rig.set', { bfo_offset_hz: v }) },
+  { id: 'TNPWR', deck: ['ALL'], kind: 'FOCUS', cap: 'TNPWR', label: 'TN PWR',
+    min: 1, max: 100, step: 5, coarse: 10, unit: '%',
+    get: (s) => s.tune_power ?? 30, set: (v, c) => c.send('rig.set', { tune_power: v }) },
+  { id: 'TNDUR', deck: ['ALL'], kind: 'FOCUS', cap: 'TNDUR', label: 'TN DUR',
+    min: 1, max: 30, step: 1, coarse: 5, unit: 's',
+    get: (s) => s.tune_duration_s ?? 5, set: (v, c) => c.send('rig.set', { tune_duration_s: v }) },
   /* Capability-masked QMX-specific tiles (automatically shown on QMX backend, hidden on sBitx) */
   { id: 'ATT',   deck: ['MAIN', 'ALL'], kind: 'CYCLE', cap: 'ATT', label: 'ATT',
     options: ['0dB', '-10dB', '-20dB'],

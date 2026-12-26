@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
 import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
 
+const ROOT = process.cwd();
+const BIN = path.join(ROOT, 'sbitxd-mock');
 const HTTP_PORT = Number(process.env.SBITXD_HTTP_PORT || 18080);
 const RIG_PORT = Number(process.env.SBITXD_RIG_PORT || 14532);
 const PASSKEY = process.env.SBITXD_PASSKEY || 'secret';
@@ -454,6 +460,163 @@ await runTest('ptt_watchdog_immediate_drop_on_socket_disconnect', async () => {
   const health = await (await fetch(`${BASE_HTTP}/api/v1/health`)).json();
   assert.equal(health.tx, false);
   observer.close();
+});
+
+await runTest('legacy_parity_controls_vfo_lock_eq_macros_swr_and_log_crud', async () => {
+  const c = new WsClient(BASE_WS);
+  await c.connect();
+  c.sendJson('session.hello', { client: 'parity-test', passkey: PASSKEY }, 'p0');
+  const w = await c.waitJson((m) => m.type === 'session.welcome');
+  for (const cap of ['MUTE', 'REC', 'APF', 'TXMON', 'SIDETONE', 'ZEROBEAT', 'DECODE', 'TXEQ', 'RXEQ', 'VFOLK', 'PAD', 'CTCSS_TX', 'CTCSS_RX', 'SNAP', 'ESC']) {
+    assert.ok(w.payload.capabilities.controls.includes(cap), `missing capability ${cap}`);
+  }
+  await c.waitJson((m) => m.type === 'state.snapshot');
+
+  // Round-trip all legacy parity DSP/RF/CW/FTX controls
+  c.sendJson('rig.set', {
+    rec: true, apf: true, apf_gain_db: 9, apf_width_hz: 80,
+    txmon: 40, sidetone: 65, zerobeat: true, cw_decode: true,
+    tx_eq: true, rx_eq: true, notch_bw_hz: 150,
+    ctcss_tx: '88.5', ctcss_rx: '100.0',
+    cw_input: 'IAMBICB', cw_delay_ms: 250, bfo_offset_hz: 120,
+    tune_power: 25, tune_duration_s: 8, max_vswr: 2.5,
+    ftx_repeat: 5, ftx_queue_max: 10, xota: 'POTA',
+  }, 'p1');
+  const st = await c.waitJson((m) => m.type === 'state.patch' && m.payload.ctcss_tx === '88.5', 3000, 'parity patch');
+  assert.equal(st.payload.rec, true);
+  assert.equal(st.payload.apf, true);
+  assert.equal(st.payload.apf_gain_db, 9);
+  assert.equal(st.payload.apf_width_hz, 80);
+  assert.equal(st.payload.txmon, 40);
+  assert.equal(st.payload.sidetone, 65);
+  assert.equal(st.payload.zerobeat, true);
+  assert.equal(st.payload.cw_decode, true);
+  assert.equal(st.payload.tx_eq, true);
+  assert.equal(st.payload.rx_eq, true);
+  assert.equal(st.payload.notch_bw_hz, 150);
+  assert.equal(st.payload.ctcss_rx, '100.0');
+  assert.equal(st.payload.cw_input, 'IAMBICB');
+  assert.equal(st.payload.cw_delay_ms, 250);
+  assert.equal(st.payload.bfo_offset_hz, 120);
+  assert.equal(st.payload.tune_power, 25);
+  assert.equal(st.payload.xota, 'POTA');
+  // Turn rec back off so no WAV file lingers
+  c.sendJson('rig.set', { rec: false, bfo_offset_hz: 0 }, 'p1b');
+  await c.waitJson((m) => m.type === 'state.patch' && m.payload.rec === false);
+
+  // VFO Lock blocks frequency changes until unlocked
+  c.sendJson('rig.set', { freq_hz: 14074000, vfo_lock: true }, 'p2');
+  await c.waitJson((m) => m.type === 'state.patch' && m.payload.vfo_lock === true);
+  c.sendJson('rig.set', { freq_hz: 7074000 }, 'p3');
+  await sleep(150);
+  c.sendJson('rig.set', { vfo_lock: false }, 'p4');
+  const unlk = await c.waitJson((m) => m.type === 'state.patch' && m.payload.vfo_lock === false);
+  assert.equal(unlk.payload.freq_hz, 14074000, 'VFO lock must reject freq changes while locked');
+
+  // 5-band TX/RX Parametric EQ round-trip
+  c.sendJson('eq.set', { which: 'tx', band: 2, freq: 650, gain: 4, bw: 1.5 }, 'eq1');
+  const eqRes = await c.waitJson((m) => m.type === 'eq.state' && m.id === 'eq1');
+  assert.equal(eqRes.payload.tx.length, 5);
+  assert.equal(eqRes.payload.tx[2].freq, 650);
+  assert.equal(eqRes.payload.tx[2].gain, 4);
+
+  // .mc macro list & load
+  c.sendJson('macro.list', {}, 'ml1');
+  const mlist = await c.waitJson((m) => m.type === 'macro.list' && m.id === 'ml1');
+  assert.ok(mlist.payload.files.includes('CW1.mc'), 'CW1.mc should be listed from web/');
+  c.sendJson('macro.load', { file: 'CW1.mc' }, 'ml2');
+  const mdata = await c.waitJson((m) => m.type === 'macro.data' && m.id === 'ml2');
+  assert.equal(mdata.payload.macros.length, 12);
+  assert.ok(mdata.payload.macros[0].text.toLowerCase().includes('cq'));
+
+  // CW send + emergency ESC abort
+  c.sendJson('cw.send', { text: 'CQ DE N0CALL K' }, 'cw1');
+  c.sendJson('tx.abort', {}, 'ab1');
+  await sleep(80);
+
+  // SWR sweep
+  c.sendJson('swr.sweep', { start_hz: 14000000, stop_hz: 14350000, steps: 11 }, 'swr1');
+  const swrRes = await c.waitJson((m) => m.type === 'swr.result' && m.id === 'swr1', 3000, 'swr.result');
+  assert.equal(swrRes.payload.points.length, 11);
+  assert.ok(swrRes.payload.points[5].vswr >= 1.0 && swrRes.payload.points[5].vswr < 2.0);
+
+  // Manual QSO add + delete
+  c.sendJson('log.add', { call: 'K6PARITY', rst_sent: '599', rst_rcvd: '579', grid: 'CM87', comments: 'parity test' }, 'la1');
+  const afterAdd = await c.waitJson((m) => m.type === 'log.results' && m.id === 'la1');
+  const added = afterAdd.payload.rows.find((r) => r.call === 'K6PARITY');
+  assert.ok(added, 'manually added QSO must appear in log.results');
+  c.sendJson('log.delete', { id: added.id }, 'ld1');
+  const afterDel = await c.waitJson((m) => m.type === 'log.results' && m.id === 'ld1');
+  assert.ok(!afterDel.payload.rows.some((r) => r.id === added.id), 'deleted QSO must be removed');
+
+  c.close();
+});
+
+await runTest('user_settings_ini_load_and_non_sim_hw_poll_boot', async () => {
+  const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'sbitxd-ini-'));
+  const dataDir = path.join(tmpHome, 'sbitx', 'data');
+  fs.mkdirSync(dataDir, { recursive: true });
+  fs.copyFileSync(path.join(ROOT, 'data', 'default_hw_settings.ini'), path.join(dataDir, 'default_hw_settings.ini'));
+  fs.writeFileSync(path.join(dataDir, 'user_settings.ini'), [
+    'r1:freq=7032000',
+    'r1:mode=CW',
+    '#mycallsign=W6TEST',
+    '#mygrid=CM87',
+    '#notch_bandwidth=175',
+    '#cwinput=IAMBIC',
+    '#cwdelay=220',
+    'ctcss_tx=77.0',
+  ].join('\n') + '\n');
+
+  const iniPort = 18995;
+  const iniRigPort = 14995;
+  let iniLogs = '';
+  const iniProc = spawn(BIN, [
+    '--mock-hw', // NOTE: intentionally NO --sim-rf to exercise hw_poll_thread_fn!
+    '--port', String(iniPort),
+    '--rigctld-port', String(iniRigPort),
+    '--passkey', PASSKEY,
+    '--db', path.join(tmpHome, 'ini.db'),
+    '--web-root', path.join(ROOT, 'web-ui'),
+  ], {
+    cwd: ROOT,
+    env: { ...process.env, HOME: tmpHome },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  iniProc.stdout.on('data', (d) => { iniLogs += d.toString(); });
+  iniProc.stderr.on('data', (d) => { iniLogs += d.toString(); });
+
+  try {
+    // Wait for health endpoint (fresh HOME generates FFTW wisdom files)
+    let ready = false;
+    for (let i = 0; i < 120; i++) {
+      try {
+        const r = await fetch(`http://127.0.0.1:${iniPort}/api/v1/health`);
+        if (r.ok) { ready = true; break; }
+      } catch (_) {}
+      await sleep(100);
+    }
+    assert.ok(ready, `non-sim hw_poll daemon failed to start: ${iniLogs}`);
+
+    const c = new WsClient(`ws://127.0.0.1:${iniPort}/ws/v1`);
+    await c.connect();
+    c.sendJson('session.hello', { client: 'ini-test', passkey: PASSKEY }, 'i1');
+    await c.waitJson((m) => m.type === 'session.welcome');
+    const snap = await c.waitJson((m) => m.type === 'state.snapshot');
+    assert.equal(snap.payload.freq_hz, 7032000);
+    assert.equal(snap.payload.mode, 'CW');
+    assert.equal(snap.payload.mycall, 'W6TEST');
+    assert.equal(snap.payload.mygrid, 'CM87');
+    assert.equal(snap.payload.notch_bw_hz, 175);
+    assert.equal(snap.payload.cw_input, 'IAMBIC');
+    assert.equal(snap.payload.cw_delay_ms, 220);
+    assert.equal(snap.payload.ctcss_tx, '77.0');
+    c.close();
+  } finally {
+    iniProc.kill('SIGTERM');
+    await sleep(250);
+    fs.rmSync(tmpHome, { recursive: true, force: true });
+  }
 });
 
 console.log(`Integration suite: ${passed}/${passed + failed} passed`);

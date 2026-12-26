@@ -208,6 +208,37 @@ export class PanPanelComponent {
     if (this.view) this.view.setPalette(palette);
   }
 
+  applyDisplayOpts(opts) {
+    if (!this.view || !opts) return;
+    if (typeof opts.wfMin === 'number') this.view.manualMinDb = opts.wfMin;
+    if (typeof opts.wfMax === 'number') this.view.manualMaxDb = opts.wfMax;
+    if (typeof opts.autoScope === 'boolean') this.view.autoScale = opts.autoScope;
+    if (typeof opts.scopeAvg === 'number') this.view.smoothAlpha = 1 - Math.min(0.9, Math.max(0.1, opts.scopeAvg));
+    if (typeof opts.wfSpeed === 'number') this.view.wfSpeed = Math.max(1, Math.min(4, Math.round(opts.wfSpeed)));
+    if (opts.panDir) this.view.panDir = opts.panDir;
+    this.view.renderSpectrumAndRuler();
+  }
+
+  snapshotPng() {
+    const spec = this.root.querySelector('#pan-spec-canvas');
+    const ruler = this.root.querySelector('#pan-ruler-canvas');
+    const wf = this.root.querySelector('#pan-wf-canvas');
+    if (!spec || !ruler || !wf) return;
+    const out = document.createElement('canvas');
+    out.width = Math.max(spec.width, wf.width, 640);
+    out.height = spec.height + ruler.height + wf.height;
+    const ctx = out.getContext('2d');
+    ctx.fillStyle = '#080e16';
+    ctx.fillRect(0, 0, out.width, out.height);
+    ctx.drawImage(spec, 0, 0);
+    ctx.drawImage(ruler, 0, spec.height);
+    ctx.drawImage(wf, 0, spec.height + ruler.height);
+    const a = document.createElement('a');
+    a.download = `sbitx_pan_${Date.now()}.png`;
+    a.href = out.toDataURL('image/png');
+    a.click();
+  }
+
   redraw() {
     if (this.view) this.view.renderSpectrumAndRuler();
   }
