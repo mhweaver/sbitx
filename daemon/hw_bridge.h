@@ -19,4 +19,12 @@ void hw_bridge_set_apf(bool on, float gain_db, float width_hz);
 /* Set fake CW tune key state (used by key_poll() during TUNE in CW/CWR modes) */
 void hw_bridge_set_tune_key(bool down);
 
+/* Sync USB headset capture enable switch when operating mode changes */
+void hw_bridge_sync_usb_mode(const char *mode);
+
+/* Poll front-panel rotary encoders (ENC1=MFK/AF, ENC2=VFO) and push buttons */
+void hw_bridge_poll_encoders(int *out_vfo_ticks, int *out_mfk_ticks,
+                             bool *out_enc1_short, bool *out_enc2_short,
+                             bool *out_enc2_long);
+
 #endif /* SBITXD_HW_BRIDGE_H */

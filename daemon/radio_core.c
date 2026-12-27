@@ -73,6 +73,15 @@ __attribute__((weak)) void hw_bridge_set_apf(bool on, float gain_db, float width
 	apf1.ison = on ? 1 : 0;
 }
 __attribute__((weak)) void hw_bridge_set_tune_key(bool down) { (void)down; }
+__attribute__((weak)) void hw_bridge_sync_usb_mode(const char *mode) { (void)mode; }
+__attribute__((weak)) void hw_bridge_poll_encoders(int *vt, int *mt, bool *e1s, bool *e2s, bool *e2l)
+{
+	if (vt) *vt = 0;
+	if (mt) *mt = 0;
+	if (e1s) *e1s = false;
+	if (e2s) *e2s = false;
+	if (e2l) *e2l = false;
+}
 __attribute__((weak)) int poll_vswr_alert_timeout(void) { return 0; }
 
 #define MAX_FIELDS 128
@@ -981,6 +990,7 @@ int radio_core_set_mode(const char *mode)
 	umode[i] = '\0';
 
 	send_sdr("r1:mode=%s", umode);
+	hw_bridge_sync_usb_mode(umode);
 
 	pthread_mutex_lock(&g_mu);
 	snprintf(g_state.mode, sizeof(g_state.mode), "%s", umode);
@@ -2727,6 +2737,10 @@ void save_user_settings(int forced)
 static void *hw_poll_thread_fn(void *arg)
 {
 	(void)arg;
+	static const char *const band_order[] = {
+		"80M", "60M", "40M", "30M", "20M", "17M", "15M", "12M", "10M"
+	};
+	uint64_t last_meter_ms = 0;
 	uint64_t last_ina_ms = 0;
 	uint64_t last_saved_ver = radio_core_state_version();
 	bool gpio_ptt_held = false;
@@ -2736,14 +2750,43 @@ static void *hw_poll_thread_fn(void *arg)
 		uint64_t now_ms = ptt_wd_monotonic_ms();
 		radio_state_snapshot_t st;
 		radio_core_get_state(&st);
+		bool is_cw_mode = (!strcasecmp(st.mode, "CW") || !strcasecmp(st.mode, "CWR"));
 
-		/* 1. Tick real modems (FT8/FT4 slot scheduler, CW keyer/decoder) */
-		if (rx_list)
+		/* 1. Tick real modems (every loop in CW/CWR for crisp straight-key/paddle response, 20 Hz otherwise) */
+		if (rx_list && (is_cw_mode || (now_ms - last_meter_ms >= 50)))
 			modem_poll(rx_list->mode);
 
-		/* 2. Physical GPIO PTT arbitration in voice/non-CW modes (CW uses key_poll directly in modem_cw.c) */
+		/* 2. Physical GPIO PTT + front-panel rotary encoders (ENC1 = AF/MUTE, ENC2 = VFO/BAND/LOCK) */
 		if (hw_bridge_is_real()) {
-			bool is_cw_mode = (!strcasecmp(st.mode, "CW") || !strcasecmp(st.mode, "CWR"));
+			int vfo_ticks = 0, mfk_ticks = 0;
+			bool enc1_short = false, enc2_short = false, enc2_long = false;
+			hw_bridge_poll_encoders(&vfo_ticks, &mfk_ticks, &enc1_short, &enc2_short, &enc2_long);
+
+			if (vfo_ticks != 0 && !st.vfo_lock) {
+				int step = st.step_hz > 0 ? st.step_hz : 100;
+				int64_t next_f = (int64_t)st.freq_hz + (int64_t)vfo_ticks * (int64_t)step;
+				if (next_f < 500000LL) next_f = 500000LL;
+				if (next_f > 32000000LL) next_f = 32000000LL;
+				radio_core_set_freq((uint64_t)next_f);
+			}
+			if (mfk_ticks != 0) {
+				radio_core_set_af_gain(st.af_gain + mfk_ticks * 2);
+			}
+			if (enc1_short) {
+				radio_core_set_mute(!st.mute);
+			}
+			if (enc2_long) {
+				radio_core_set_vfo_lock(!st.vfo_lock);
+				write_console(STYLE_LOG, !st.vfo_lock ? "VFO Lock ON\n" : "VFO Lock OFF\n");
+			} else if (enc2_short && !st.vfo_lock) {
+				size_t n_bands = sizeof(band_order) / sizeof(band_order[0]);
+				size_t idx = 0;
+				for (size_t i = 0; i < n_bands; i++) {
+					if (!strcasecmp(st.band, band_order[i])) { idx = i; break; }
+				}
+				radio_core_set_band(band_order[(idx + 1) % n_bands]);
+			}
+
 			if (!is_cw_mode) {
 				int kp = key_poll();
 				bool ptt_down = (kp != CW_IDLE) && !st.tune;
@@ -2763,37 +2806,49 @@ static void *hw_poll_thread_fn(void *arg)
 			}
 		}
 
-		/* 3. Live RX/TX meters + headless VSWR protection */
-		if (st.tx) {
-			if (fwdpower > 0)
-				check_and_handle_vswr(vswr);
-			pthread_mutex_lock(&g_mu);
-			g_meters.fwd_watts = (double)fwdpower / 10.0;
-			g_meters.vswr = (vswr > 0) ? ((double)vswr / 10.0) : 1.0;
-			g_meters.alc = (double)alc_level;
-			bool tripped = (vswr_tripped != 0);
-			if (g_state.vswr_tripped != tripped) {
-				g_state.vswr_tripped = tripped;
-				g_state.state_version++;
+		/* 3. Live RX/TX meters + headless VSWR protection (20 Hz) */
+		if (now_ms - last_meter_ms >= 50) {
+			last_meter_ms = now_ms;
+			if (st.tx) {
+				if (fwdpower > 0)
+					check_and_handle_vswr(vswr);
+				pthread_mutex_lock(&g_mu);
+				g_meters.fwd_watts = (double)fwdpower / 10.0;
+				g_meters.vswr = (vswr > 0) ? ((double)vswr / 10.0) : 1.0;
+				g_meters.alc = (double)alc_level;
+				bool tripped = (vswr_tripped != 0);
+				if (g_state.vswr_tripped != tripped) {
+					g_state.vswr_tripped = tripped;
+					g_state.state_version++;
+				}
+				pthread_mutex_unlock(&g_mu);
+			} else {
+				poll_vswr_alert_timeout();
+				int sm = rx_list ? calculate_s_meter(rx_list, (double)get_rx_gain()) : 0;
+				int zb = (st.zerobeat && rx_list) ? calculate_zero_beat(rx_list, 96000.0) : 0;
+				pthread_mutex_lock(&g_mu);
+				g_meters.s_units = sm / 100;
+				g_meters.s_over_db = sm % 100;
+				g_meters.s_dbm = -127.0 + g_meters.s_units * 6.0 + g_meters.s_over_db;
+				g_meters.fwd_watts = 0.0;
+				g_meters.vswr = 1.0;
+				g_meters.zerobeat_hz = zb;
+				bool tripped = (vswr_tripped != 0);
+				if (g_state.vswr_tripped != tripped) {
+					g_state.vswr_tripped = tripped;
+					g_state.state_version++;
+				}
+				pthread_mutex_unlock(&g_mu);
 			}
-			pthread_mutex_unlock(&g_mu);
-		} else {
-			poll_vswr_alert_timeout();
-			int sm = rx_list ? calculate_s_meter(rx_list, (double)get_rx_gain()) : 0;
-			int zb = (st.zerobeat && rx_list) ? calculate_zero_beat(rx_list, 96000.0) : 0;
-			pthread_mutex_lock(&g_mu);
-			g_meters.s_units = sm / 100;
-			g_meters.s_over_db = sm % 100;
-			g_meters.s_dbm = -127.0 + g_meters.s_units * 6.0 + g_meters.s_over_db;
-			g_meters.fwd_watts = 0.0;
-			g_meters.vswr = 1.0;
-			g_meters.zerobeat_hz = zb;
-			bool tripped = (vswr_tripped != 0);
-			if (g_state.vswr_tripped != tripped) {
-				g_state.vswr_tripped = tripped;
-				g_state.state_version++;
+
+			/* 5. Debounced settings persistence on real hardware */
+			if (!g_mock_hw) {
+				uint64_t cur_ver = radio_core_state_version();
+				if (cur_ver != last_saved_ver) {
+					save_user_settings(0);
+					last_saved_ver = cur_ver;
+				}
 			}
-			pthread_mutex_unlock(&g_mu);
 		}
 
 		/* 4. Optional INA260 supply voltage & current (1 Hz) */
@@ -2808,16 +2863,7 @@ static void *hw_poll_thread_fn(void *arg)
 			}
 		}
 
-		/* 5. Debounced settings persistence on real hardware */
-		if (!g_mock_hw) {
-			uint64_t cur_ver = radio_core_state_version();
-			if (cur_ver != last_saved_ver) {
-				save_user_settings(0);
-				last_saved_ver = cur_ver;
-			}
-		}
-
-		usleep(50000); /* 20 Hz hardware telemetry & modem tick */
+		usleep(hw_bridge_is_real() ? 5000 : 50000);
 	}
 
 	if (gpio_ptt_held)

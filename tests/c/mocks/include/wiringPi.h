@@ -18,6 +18,9 @@
 #ifndef PUD_UP
 #define PUD_UP 2
 #endif
+#ifndef INT_EDGE_BOTH
+#define INT_EDGE_BOTH 3
+#endif
 
 int wiringPiSetup(void);
 void pinMode(int pin, int mode);
@@ -27,5 +30,7 @@ int digitalRead(int pin);
 void delay(unsigned int howLong);
 void delayMicroseconds(unsigned int howLong);
 unsigned int millis(void);
+unsigned int micros(void);
+int wiringPiISR(int pin, int mode, void (*function)(void));
 
 #endif /* MOCK_WIRINGPI_H */
