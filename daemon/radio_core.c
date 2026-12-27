@@ -1872,6 +1872,127 @@ int radio_core_swr_sweep(uint64_t start_hz, uint64_t stop_hz, int steps,
 	return count;
 }
 
+/* --- Multi-Function Knob (ENC1): defaults to AF, temporarily tracks focused UI control --- */
+static bool is_valid_mfk_target(const char *id)
+{
+	static const char *const valid[] = {
+		"AF", "IF", "DRIVE", "MIC", "COMP", "BW", "LOW", "HIGH",
+		"RIT", "NOTCH", "NOTCH_BW", "APF_GAIN", "APF_WIDTH",
+		"WPM", "PITCH", "SIDETONE", "CW_DELAY", "TXMON",
+		"SQ", "SQUELCH", "BFO", "TNPWR", "TNDUR"
+	};
+	if (!id || !id[0]) return false;
+	for (size_t i = 0; i < sizeof(valid) / sizeof(valid[0]); i++) {
+		if (!strcasecmp(id, valid[i]))
+			return true;
+	}
+	return false;
+}
+
+int radio_core_set_mfk_target(const char *control_id)
+{
+	char norm[24] = "AF";
+	if (control_id && control_id[0] && is_valid_mfk_target(control_id)) {
+		size_t i = 0;
+		for (; i < sizeof(norm) - 1 && control_id[i]; i++)
+			norm[i] = (char)toupper((unsigned char)control_id[i]);
+		norm[i] = '\0';
+		if (!strcmp(norm, "SQUELCH"))
+			snprintf(norm, sizeof(norm), "SQ");
+	}
+	pthread_mutex_lock(&g_mu);
+	if (strcmp(g_state.mfk_target, norm) != 0) {
+		snprintf(g_state.mfk_target, sizeof(g_state.mfk_target), "%s", norm);
+		g_state.state_version++;
+	}
+	pthread_mutex_unlock(&g_mu);
+	return 0;
+}
+
+int radio_core_apply_mfk_delta(int ticks)
+{
+	if (ticks == 0)
+		return 0;
+	radio_state_snapshot_t st;
+	radio_core_get_state(&st);
+	const char *t = st.mfk_target[0] ? st.mfk_target : "AF";
+
+	if (!strcmp(t, "IF"))
+		return radio_core_set_if_gain(st.if_gain + ticks * 2);
+	if (!strcmp(t, "DRIVE"))
+		return radio_core_set_drive(st.drive + ticks * 2);
+	if (!strcmp(t, "MIC"))
+		return radio_core_set_mic_gain(st.mic_gain + ticks * 2);
+	if (!strcmp(t, "COMP"))
+		return radio_core_set_comp(st.comp + ticks);
+	if (!strcmp(t, "BW")) {
+		int cur_bw = st.bw_high_hz - st.bw_low_hz;
+		int next_bw = cur_bw + ticks * 50;
+		if (next_bw < 100) next_bw = 100;
+		if (next_bw > 5000) next_bw = 5000;
+		return radio_core_set_bw(st.bw_low_hz, st.bw_low_hz + next_bw);
+	}
+	if (!strcmp(t, "LOW")) {
+		int lo = st.bw_low_hz + ticks * 50;
+		if (lo < 50) lo = 50;
+		if (lo > 1500) lo = 1500;
+		return radio_core_set_bw(lo, st.bw_high_hz > lo + 100 ? st.bw_high_hz : lo + 100);
+	}
+	if (!strcmp(t, "HIGH")) {
+		int hi = st.bw_high_hz + ticks * 50;
+		if (hi < 400) hi = 400;
+		if (hi > 5000) hi = 5000;
+		return radio_core_set_bw(st.bw_low_hz < hi - 100 ? st.bw_low_hz : hi - 100, hi);
+	}
+	if (!strcmp(t, "RIT"))
+		return radio_core_set_rit(true, st.rit_hz + ticks * 10);
+	if (!strcmp(t, "NOTCH"))
+		return radio_core_set_notch(true, st.notch_hz + ticks * 25);
+	if (!strcmp(t, "NOTCH_BW"))
+		return radio_core_set_notch_bw(st.notch_bw_hz + ticks * 10);
+	if (!strcmp(t, "APF_GAIN"))
+		return radio_core_set_apf_params(st.apf_gain_db + ticks, st.apf_width_hz);
+	if (!strcmp(t, "APF_WIDTH"))
+		return radio_core_set_apf_params(st.apf_gain_db, st.apf_width_hz + ticks * 10);
+	if (!strcmp(t, "WPM"))
+		return radio_core_set_wpm(st.wpm + ticks);
+	if (!strcmp(t, "PITCH"))
+		return radio_core_set_pitch(st.pitch_hz + ticks * 10);
+	if (!strcmp(t, "SIDETONE"))
+		return radio_core_set_sidetone(st.sidetone + ticks * 2);
+	if (!strcmp(t, "CW_DELAY"))
+		return radio_core_set_cw_params(NULL, st.cw_delay_ms + ticks * 25);
+	if (!strcmp(t, "TXMON"))
+		return radio_core_set_txmon(st.txmon + ticks * 5);
+	if (!strcmp(t, "SQ") || !strcmp(t, "SQUELCH"))
+		return radio_core_set_squelch(st.squelch + ticks);
+	if (!strcmp(t, "BFO"))
+		return radio_core_set_bfo_offset(st.bfo_offset_hz + ticks * 10);
+	if (!strcmp(t, "TNPWR"))
+		return radio_core_set_tune_params(st.tune_power + ticks * 5, -1);
+	if (!strcmp(t, "TNDUR"))
+		return radio_core_set_tune_params(-1, st.tune_duration_s + ticks);
+
+	/* Default: AF Gain */
+	return radio_core_set_af_gain(st.af_gain + ticks * 2);
+}
+
+int radio_core_mfk_button_press(void)
+{
+	radio_state_snapshot_t st;
+	radio_core_get_state(&st);
+	const char *t = st.mfk_target[0] ? st.mfk_target : "AF";
+
+	if (!strcmp(t, "AF"))
+		return radio_core_set_mute(!st.mute);
+	if (!strcmp(t, "RIT"))
+		return radio_core_set_rit(!st.rit_on, st.rit_hz);
+	if (!strcmp(t, "NOTCH"))
+		return radio_core_set_notch(!st.notch_on, st.notch_hz);
+	/* For other scalar controls, pressing ENC1 returns the knob to AF/Volume */
+	return radio_core_set_mfk_target("AF");
+}
+
 /* --- Watchdog-guarded TX lifecycle --- */
 int radio_core_tx_acquire(ptt_source_t src, const char *owner_id, uint32_t req_ttl_ms,
                           bool is_tune, char *out_lease, size_t lease_sz, uint32_t *out_ttl)
@@ -2770,10 +2891,10 @@ static void *hw_poll_thread_fn(void *arg)
 				radio_core_set_freq((uint64_t)next_f);
 			}
 			if (mfk_ticks != 0) {
-				radio_core_set_af_gain(st.af_gain + mfk_ticks * 2);
+				radio_core_apply_mfk_delta(mfk_ticks);
 			}
 			if (enc1_short) {
-				radio_core_set_mute(!st.mute);
+				radio_core_mfk_button_press();
 			}
 			if (enc2_long) {
 				radio_core_set_vfo_lock(!st.vfo_lock);
@@ -2950,6 +3071,7 @@ int radio_core_init(const radio_core_opts_t *opts)
 	snprintf(g_state.mygrid, sizeof(g_state.mygrid), "DN70");
 	snprintf(g_state.ftx_auto, sizeof(g_state.ftx_auto), "ANS");
 	snprintf(g_state.ftx_tx1st, sizeof(g_state.ftx_tx1st), "ON");
+	snprintf(g_state.mfk_target, sizeof(g_state.mfk_target), "AF");
 	g_state.watchdog_ms = ptt_wd_get_default_ttl(&g_watchdog);
 
 	/* Load saved user_settings.ini (before audio threads start so USB audio device names apply) */

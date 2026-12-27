@@ -51,6 +51,7 @@ static ws_client_t g_ws_clients[WS_MAX_CLIENTS];
 static uint64_t g_session_seq = 0;
 static uint64_t g_last_meter_ms = 0;
 static uint64_t g_last_audio_ms = 0;
+static char g_mfk_focus_owner[48] = "";
 
 /* --- Little-endian binary serialization helpers --- */
 static void put_u16_le(uint8_t *p, uint16_t v)
@@ -242,6 +243,7 @@ static void send_state_message(struct mg_connection *c, const char *msg_type)
 	         "\"squelch\":%d,\"wpm\":%d,\"pitch_hz\":%d,"
 	         "\"tx_pitch_hz\":%d,\"rx_pitch_hz\":%d,"
 	         "\"tx\":%s,\"tx_source\":\"%s\",\"tune\":%s,\"vswr_tripped\":%s,"
+	         "\"mfk_target\":\"%s\","
 	         "\"mycall\":\"%s\",\"mygrid\":\"%s\",\"pota_ref\":\"%s\","
 	         "\"watchdog_ms\":%u,\"utc\":\"%s\"}}",
 	         msg_type, (unsigned long long)ptt_wd_monotonic_ms(),
@@ -274,6 +276,7 @@ static void send_state_message(struct mg_connection *c, const char *msg_type)
 	         st.tx_pitch_hz, st.rx_pitch_hz,
 	         st.tx ? "true" : "false", st.tx_source,
 	         st.tune ? "true" : "false", st.vswr_tripped ? "true" : "false",
+	         st.mfk_target[0] ? st.mfk_target : "AF",
 	         esc_call, esc_grid, esc_pota, st.watchdog_ms, utc);
 	ws_send_text(c, buf);
 }
@@ -1044,6 +1047,26 @@ static void handle_ws_json(ws_client_t *cl, struct mg_str json)
 		if (id > 0)
 			radio_core_log_delete((int)id);
 		send_log_results(cl->conn, req_id, NULL, 0, 50);
+	} else if (!strcmp(type, "mfk.focus")) {
+		char *ctrl = mg_json_get_str(json, "$.payload.control");
+		radio_core_set_mfk_target(ctrl);
+		free(ctrl);
+		radio_state_snapshot_t st;
+		radio_core_get_state(&st);
+		if (st.mfk_target[0] && strcmp(st.mfk_target, "AF") != 0)
+			snprintf(g_mfk_focus_owner, sizeof(g_mfk_focus_owner), "%s", cl->session_id);
+		else
+			g_mfk_focus_owner[0] = '\0';
+	} else if (!strcmp(type, "mfk.step")) {
+		long ticks = mg_json_get_long(json, "$.payload.ticks", 0);
+		if (ticks != 0)
+			radio_core_apply_mfk_delta((int)ticks);
+	} else if (!strcmp(type, "mfk.press")) {
+		radio_core_mfk_button_press();
+		radio_state_snapshot_t st;
+		radio_core_get_state(&st);
+		if (!st.mfk_target[0] || !strcmp(st.mfk_target, "AF"))
+			g_mfk_focus_owner[0] = '\0';
 	} else {
 		send_error(cl->conn, req_id, "INVALID_PARAM", "Unknown message type");
 	}
@@ -1116,6 +1139,11 @@ static void http_ws_handler(struct mg_connection *c, int ev, void *ev_data)
 			/* MANDATORY RF SAFETY: immediately drop TX if this session held PTT */
 			ptt_wd_trip_t trip;
 			bool dropped = radio_core_tx_owner_disconnected(cl->session_id, &trip);
+			/* Return ENC1 MFK to AF if this disconnecting client owned temporary focus */
+			if (g_mfk_focus_owner[0] && !strcmp(g_mfk_focus_owner, cl->session_id)) {
+				g_mfk_focus_owner[0] = '\0';
+				radio_core_set_mfk_target("AF");
+			}
 			cl->in_use = false;
 			cl->conn = NULL;
 			if (dropped)

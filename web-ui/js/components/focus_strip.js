@@ -15,15 +15,20 @@ export class FocusStripComponent {
 
   armOrToggle(tile) {
     if (this.armedTile && this.armedTile.id === tile.id) {
-      this.armedTile = null;
-    } else {
-      this.armedTile = tile;
+      this._disarm();
+      return;
     }
+    this.armedTile = tile;
+    this.client.send('mfk.focus', { control: tile.id });
     this.render(this.getState());
   }
 
   getArmedId() {
     return this.armedTile ? this.armedTile.id : null;
+  }
+
+  disarm() {
+    this._disarm();
   }
 
   _step(delta) {
@@ -37,7 +42,11 @@ export class FocusStripComponent {
   }
 
   _disarm() {
+    const wasArmed = Boolean(this.armedTile);
     this.armedTile = null;
+    if (wasArmed) {
+      this.client.send('mfk.focus', { control: 'AF' });
+    }
     this.render(this.getState());
     this.onDisarm();
   }

@@ -123,6 +123,7 @@ export function createInitialRadioState() {
     tx: false,
     tx_source: 'none',
     tune: false,
+    mfk_target: 'AF',
     mycall: 'N0CALL',
     mygrid: 'DN70',
     pota_ref: '',

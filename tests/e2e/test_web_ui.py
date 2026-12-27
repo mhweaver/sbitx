@@ -77,9 +77,27 @@ def verify_viewport(browser, name, width, height):
     page.locator("#vfo-b-btn").click()
     time.sleep(0.15)
 
-    # 5. Arm a numeric FOCUS tile (IF) -> FOCUS strip appears -> increment -> close
+    # 5. Arm a numeric FOCUS tile (IF) -> FOCUS strip appears & ENC1 MFK follows IF -> close returns MFK to AF
+    assert page.evaluate("() => window.__unifiedConsole.state.mfk_target") == "AF", (
+        f"[{name}] MFK must default to AF when FOCUS strip is closed"
+    )
     page.locator("[data-tile-id='IF']").first.click()
     assert page.locator("#focus-strip").is_visible(), f"[{name}] FOCUS strip should appear when IF armed"
+    page.wait_for_function(
+        "() => window.__unifiedConsole.state.mfk_target === 'IF'",
+        timeout=3000,
+    )
+    af_before_if_step = page.evaluate("() => window.__unifiedConsole.state.af_gain")
+    if_before_step = page.evaluate("() => window.__unifiedConsole.state.if_gain")
+    page.evaluate("() => window.__unifiedConsole.client.send('mfk.step', { ticks: 2 })")
+    page.wait_for_function(
+        "(prev) => window.__unifiedConsole.state.if_gain !== prev",
+        arg=if_before_step,
+        timeout=3000,
+    )
+    assert page.evaluate("() => window.__unifiedConsole.state.af_gain") == af_before_if_step, (
+        f"[{name}] ENC1 step while IF focused must not alter AF gain"
+    )
     val_before = page.locator("#focus-value").inner_text()
     page.locator("#focus-inc-fine").click()
     page.wait_for_function(
@@ -89,6 +107,21 @@ def verify_viewport(browser, name, width, height):
     )
     page.locator("#focus-close").click()
     assert page.locator("#focus-strip").is_hidden(), f"[{name}] FOCUS strip should hide on X"
+    page.wait_for_function(
+        "() => window.__unifiedConsole.state.mfk_target === 'AF'",
+        timeout=3000,
+    )
+    if_after_close = page.evaluate("() => window.__unifiedConsole.state.if_gain")
+    af_before_af_step = page.evaluate("() => window.__unifiedConsole.state.af_gain")
+    page.evaluate("() => window.__unifiedConsole.client.send('mfk.step', { ticks: -1 })")
+    page.wait_for_function(
+        "(prev) => window.__unifiedConsole.state.af_gain !== prev",
+        arg=af_before_af_step,
+        timeout=3000,
+    )
+    assert page.evaluate("() => window.__unifiedConsole.state.if_gain") == if_after_close, (
+        f"[{name}] ENC1 step after FOCUS strip closes must control AF, not IF"
+    )
 
     # 6. Dock tab move (<MOVE / MOVE>) + close both docks -> Custom Dashboard -> card toggle -> restore
     page.locator("#btn-move-left").click()

@@ -619,5 +619,68 @@ await runTest('user_settings_ini_load_and_non_sim_hw_poll_boot', async () => {
   }
 });
 
+await runTest('mfk_encoder_follows_ui_focus_and_returns_to_af', async () => {
+  const c1 = new WsClient(BASE_WS);
+  const c2 = new WsClient(BASE_WS);
+  await Promise.all([c1.connect(), c2.connect()]);
+  c1.sendJson('session.hello', { client: 'mfk-ui', passkey: PASSKEY }, 'm1');
+  c2.sendJson('session.hello', { client: 'mfk-obs', passkey: PASSKEY }, 'm2');
+  await c1.waitJson((m) => m.type === 'session.welcome');
+  await c2.waitJson((m) => m.type === 'session.welcome');
+  const snap = await c1.waitJson((m) => m.type === 'state.snapshot');
+  await c2.waitJson((m) => m.type === 'state.snapshot');
+
+  assert.equal(snap.payload.mfk_target, 'AF', 'MFK must default to AF');
+
+  // Establish deterministic starting values
+  c1.sendJson('rig.set', { af_gain: 50, if_gain: 40, drive: 30, mic_gain: 25, mute: false, rit_on: false, rit_hz: 0 }, 'ms0');
+  await c1.waitJson((m) => m.type === 'state.patch' && m.payload.af_gain === 50 && m.payload.if_gain === 40);
+
+  // 1. Default AF behavior: turning ENC1 (+3 ticks) adjusts AF (+6), NOT IF
+  c1.sendJson('mfk.step', { ticks: 3 }, 'ms1');
+  const pAf = await c1.waitJson((m) => m.type === 'state.patch' && m.payload.af_gain === 56, 3000, 'default AF step');
+  assert.equal(pAf.payload.if_gain, 40, 'IF must not change while MFK is on AF');
+
+  // 2. Focus IF (simulating UI FOCUS strip opening for IF): turning ENC1 (+4 ticks) adjusts IF (+8), NOT AF
+  c1.sendJson('mfk.focus', { control: 'IF' }, 'mf1');
+  await c1.waitJson((m) => m.type === 'state.patch' && m.payload.mfk_target === 'IF', 3000, 'focus IF');
+  c1.sendJson('mfk.step', { ticks: 4 }, 'ms2');
+  const pIf = await c1.waitJson((m) => m.type === 'state.patch' && m.payload.if_gain === 48, 3000, 'focused IF step');
+  assert.equal(pIf.payload.af_gain, 56, 'AF must not change while MFK is focused on IF');
+
+  // 3. Disarm focus (back to AF): turning ENC1 (-2 ticks) returns to AF (-4), NOT IF
+  c1.sendJson('mfk.focus', { control: 'AF' }, 'mf2');
+  await c1.waitJson((m) => m.type === 'state.patch' && m.payload.mfk_target === 'AF', 3000, 'return to AF');
+  c1.sendJson('mfk.step', { ticks: -2 }, 'ms3');
+  const pAf2 = await c1.waitJson((m) => m.type === 'state.patch' && m.payload.af_gain === 52, 3000, 'AF restored step');
+  assert.equal(pAf2.payload.if_gain, 48, 'IF must stay unchanged after returning to AF');
+
+  // 4. Focus RIT: step enables RIT & shifts Hz; ENC1 button press toggles RIT off
+  c1.sendJson('mfk.focus', { control: 'RIT' }, 'mf3');
+  await c1.waitJson((m) => m.type === 'state.patch' && m.payload.mfk_target === 'RIT', 3000, 'focus RIT');
+  c1.sendJson('mfk.step', { ticks: -5 }, 'ms4');
+  const pRit = await c1.waitJson((m) => m.type === 'state.patch' && m.payload.rit_on === true && m.payload.rit_hz === -50, 3000, 'RIT step');
+  assert.equal(pRit.payload.rit_hz, -50);
+  c1.sendJson('mfk.press', {}, 'mp1');
+  await c1.waitJson((m) => m.type === 'state.patch' && m.payload.rit_on === false, 3000, 'RIT press toggle');
+
+  // 5. Focus DRIVE: ENC1 button press snaps MFK back to AF; next press toggles MUTE
+  c1.sendJson('mfk.focus', { control: 'DRIVE' }, 'mf4');
+  await c1.waitJson((m) => m.type === 'state.patch' && m.payload.mfk_target === 'DRIVE', 3000, 'focus DRIVE');
+  c1.sendJson('mfk.press', {}, 'mp2');
+  await c1.waitJson((m) => m.type === 'state.patch' && m.payload.mfk_target === 'AF', 3000, 'DRIVE press returns AF');
+  c1.sendJson('mfk.press', {}, 'mp3');
+  await c1.waitJson((m) => m.type === 'state.patch' && m.payload.mute === true, 3000, 'AF press toggles mute');
+  c1.sendJson('mfk.press', {}, 'mp4');
+  await c1.waitJson((m) => m.type === 'state.patch' && m.payload.mute === false, 3000, 'AF press unmutes');
+
+  // 6. Owner client disconnect while holding non-AF focus automatically returns MFK to AF
+  c1.sendJson('mfk.focus', { control: 'MIC' }, 'mf5');
+  await c2.waitJson((m) => m.type === 'state.patch' && m.payload.mfk_target === 'MIC', 3000, 'c2 sees MIC focus');
+  c1.close();
+  await c2.waitJson((m) => m.type === 'state.patch' && m.payload.mfk_target === 'AF', 3000, 'disconnect resets MFK to AF');
+  c2.close();
+});
+
 console.log(`Integration suite: ${passed}/${passed + failed} passed`);
 process.exit(failed === 0 ? 0 : 1);

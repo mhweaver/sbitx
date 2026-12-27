@@ -100,6 +100,7 @@ typedef struct {
 	char grid[16];
 	char sent[16];
 	char rcvd[16];
+	char mfk_target[24];
 	uint32_t watchdog_ms;
 	uint64_t state_version;
 } radio_state_snapshot_t;
@@ -243,6 +244,11 @@ int radio_core_set_eq_band(bool is_rx, int band_idx, double freq_hz, double gain
 /* CW TX queue & emergency abort */
 int radio_core_cw_send_text(const char *text);
 void radio_core_abort_all_tx(void);
+
+/* Multi-Function Knob (ENC1): defaults to AF, temporarily tracks focused UI control */
+int radio_core_set_mfk_target(const char *control_id);
+int radio_core_apply_mfk_delta(int ticks);
+int radio_core_mfk_button_press(void);
 
 /* SWR sweep (returns number of points written, <= max_pts) */
 int radio_core_swr_sweep(uint64_t start_hz, uint64_t stop_hz, int steps,
