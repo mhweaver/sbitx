@@ -338,7 +338,8 @@ static void on_pan_ctrl(lv_event_t *e)
 	if (pan_step < 1000) pan_step = 1000;
 	if (act == 1) ui_panadapter_pan_center(ui->pan, -pan_step);
 	else if (act == 2) ui_panadapter_pan_center(ui->pan, pan_step);
-	else if (act == 0 || act == 4) ui_panadapter_reset_view(ui->pan, &ui->caps);
+	else if (act == 0) ui_panadapter_center_dial(ui->pan);
+	else if (act == 4) ui_panadapter_reset_view(ui->pan, &ui->caps);
 	else if (act == 3) ui_panadapter_zoom_factor(ui->pan, 1.35f, -1);
 	else if (act == 5) ui_panadapter_zoom_factor(ui->pan, 1.0f / 1.35f, -1);
 	refresh_dynamic_labels(ui);

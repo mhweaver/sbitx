@@ -24,6 +24,7 @@ void ui_panadapter_set_span(ui_panadapter_t *p, int32_t span_hz);
 void ui_panadapter_pan_center(ui_panadapter_t *p, int32_t delta_hz);
 void ui_panadapter_zoom_factor(ui_panadapter_t *p, float factor, int32_t anchor_px);
 void ui_panadapter_reset_view(ui_panadapter_t *p, const rig_caps_t *caps);
+void ui_panadapter_center_dial(ui_panadapter_t *p);
 int32_t ui_panadapter_get_span(const ui_panadapter_t *p);
 double ui_panadapter_get_center(const ui_panadapter_t *p);
 void ui_panadapter_render(ui_panadapter_t *p, const rig_caps_t *caps,

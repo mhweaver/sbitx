@@ -120,22 +120,27 @@ static void draw_aa_line(uint32_t *fb, int32_t w, int32_t h,
 	}
 }
 
+static void clamp_window(const ui_panadapter_t *p, double *span_hz, double *center_hz)
+{
+	double avail_span = p->valid_max_hz - p->valid_min_hz;
+	double max_span = (avail_span >= PAN_MIN_SPAN) ? avail_span
+	                : (p->native_span_hz >= PAN_MIN_SPAN ? p->native_span_hz : 48000.0);
+	if (*span_hz < PAN_MIN_SPAN) *span_hz = PAN_MIN_SPAN;
+	if (*span_hz > max_span) *span_hz = max_span;
+
+	double lo_ctr = p->valid_min_hz + (*span_hz) * 0.5;
+	double hi_ctr = p->valid_max_hz - (*span_hz) * 0.5;
+	if (lo_ctr >= hi_ctr) {
+		*center_hz = 0.5 * (p->valid_min_hz + p->valid_max_hz);
+	} else {
+		if (*center_hz < lo_ctr) *center_hz = lo_ctr;
+		if (*center_hz > hi_ctr) *center_hz = hi_ctr;
+	}
+}
+
 static void clamp_view_targets(ui_panadapter_t *p)
 {
-	double max_span = p->native_span_hz >= PAN_MIN_SPAN ? p->native_span_hz : 48000.0;
-	if (p->target_span_hz < PAN_MIN_SPAN) p->target_span_hz = PAN_MIN_SPAN;
-	if (p->target_span_hz > max_span) p->target_span_hz = max_span;
-
-	double min_lim = p->valid_min_hz - p->target_span_hz * 0.20;
-	double max_lim = p->valid_max_hz + p->target_span_hz * 0.20;
-	double lo_ctr = min_lim + p->target_span_hz * 0.5;
-	double hi_ctr = max_lim - p->target_span_hz * 0.5;
-	if (lo_ctr > hi_ctr) {
-		p->target_center_hz = 0.5 * (p->valid_min_hz + p->valid_max_hz);
-	} else {
-		if (p->target_center_hz < lo_ctr) p->target_center_hz = lo_ctr;
-		if (p->target_center_hz > hi_ctr) p->target_center_hz = hi_ctr;
-	}
+	clamp_window(p, &p->target_span_hz, &p->target_center_hz);
 }
 
 static float sample_frame_db(const rig_spectrum_frame_t *f, double rel_hz, bool *out_valid)
@@ -144,15 +149,18 @@ static float sample_frame_db(const rig_spectrum_frame_t *f, double rel_hz, bool 
 		if (out_valid) *out_valid = false;
 		return PAN_MIN_DB;
 	}
-	if (rel_hz < (double)f->valid_min_hz || rel_hz > (double)f->valid_max_hz) {
+	if (rel_hz < (double)f->valid_min_hz - 1e-4 || rel_hz > (double)f->valid_max_hz + 1e-4) {
 		if (out_valid) *out_valid = false;
 		return PAN_MIN_DB;
 	}
 	double idx_f = (rel_hz - f->first_hz) / f->bin_step_hz;
-	if (idx_f < 0.0 || idx_f > (double)(f->count - 1)) {
+	double max_idx = (double)(f->count - 1);
+	if (idx_f < -1e-4 || idx_f > max_idx + 1e-4) {
 		if (out_valid) *out_valid = false;
 		return PAN_MIN_DB;
 	}
+	if (idx_f < 0.0) idx_f = 0.0;
+	else if (idx_f > max_idx) idx_f = max_idx;
 	if (out_valid) *out_valid = true;
 	int i0 = (int)idx_f;
 	int i1 = (i0 + 1 < f->count) ? i0 + 1 : i0;
@@ -192,8 +200,14 @@ static void on_pan_pointer(lv_event_t *ev)
 			if (p->dragging_pan || abs(dx) >= 6) {
 				p->dragging_pan = true;
 				double delta_hz = -(double)dx * p->view_span_hz / (double)(p->w > 1 ? p->w : 1);
-				p->target_center_hz = p->drag_start_center_hz + delta_hz;
+				double raw_center = p->drag_start_center_hz + delta_hz;
+				p->target_center_hz = raw_center;
 				clamp_view_targets(p);
+				if (fabs(p->target_center_hz - raw_center) > 1e-3) {
+					/* Re-anchor at the edge so reversing drag responds immediately with zero slack */
+					p->press_x = lx;
+					p->drag_start_center_hz = p->target_center_hz;
+				}
 				/* 1:1 immediate tracking while dragging for crisp touch feel */
 				p->view_center_hz = p->target_center_hz;
 			}
@@ -340,6 +354,13 @@ void ui_panadapter_reset_view(ui_panadapter_t *p, const rig_caps_t *caps)
 	clamp_view_targets(p);
 }
 
+void ui_panadapter_center_dial(ui_panadapter_t *p)
+{
+	if (!p) return;
+	p->target_center_hz = 0.0;
+	clamp_view_targets(p);
+}
+
 void ui_panadapter_render(ui_panadapter_t *p, const rig_caps_t *caps,
                           const rig_state_t *st, const rig_spectrum_frame_t *frame)
 {
@@ -347,12 +368,26 @@ void ui_panadapter_render(ui_panadapter_t *p, const rig_caps_t *caps,
 	const ui_palette_t *pal = p->pal;
 	p->last_freq_hz = st->freq_hz;
 
-	/* Sync rig geometry limits */
+	/* Sync rig geometry limits, then tighten to the actual frame's valid bin extent */
 	if (caps->native_span_hz >= (int32_t)PAN_MIN_SPAN) {
 		p->native_span_hz = (double)caps->native_span_hz;
 		p->iq_if_offset_hz = (double)caps->iq_if_offset_hz;
 		p->valid_min_hz = -0.5 * p->native_span_hz - p->iq_if_offset_hz;
 		p->valid_max_hz =  0.5 * p->native_span_hz - p->iq_if_offset_hz;
+	}
+	if (frame && frame->count > 1 && fabs(frame->bin_step_hz) > 1e-6) {
+		double f0 = frame->first_hz;
+		double f1 = frame->first_hz + frame->bin_step_hz * (double)(frame->count - 1);
+		double f_lo = f0 < f1 ? f0 : f1;
+		double f_hi = f0 > f1 ? f0 : f1;
+		if (frame->valid_max_hz > frame->valid_min_hz) {
+			if ((double)frame->valid_min_hz > f_lo) f_lo = (double)frame->valid_min_hz;
+			if ((double)frame->valid_max_hz < f_hi) f_hi = (double)frame->valid_max_hz;
+		}
+		if (f_hi - f_lo >= PAN_MIN_SPAN) {
+			p->valid_min_hz = f_lo;
+			p->valid_max_hz = f_hi;
+		}
 	}
 	clamp_view_targets(p);
 
@@ -364,6 +399,8 @@ void ui_panadapter_render(ui_panadapter_t *p, const rig_caps_t *caps,
 	double dc = p->target_center_hz - p->view_center_hz;
 	if (fabs(dc) < 2.0) p->view_center_hz = p->target_center_hz;
 	else p->view_center_hz += dc * 0.32;
+
+	clamp_window(p, &p->view_span_hz, &p->view_center_hz);
 
 	int32_t w = p->w;
 	int32_t h = p->h;
@@ -408,8 +445,8 @@ void ui_panadapter_render(ui_panadapter_t *p, const rig_caps_t *caps,
 		p->last_frame_ms = (int32_t)frame->sample_end_ms;
 		p->wf_head = (p->wf_head + p->wf_cap_h - 1) % p->wf_cap_h;
 		wf_row_t *wr = &p->wf_rows[p->wf_head];
-		double vmin = (double)frame->valid_min_hz;
-		double vmax = (double)frame->valid_max_hz;
+		double vmin = p->valid_min_hz;
+		double vmax = p->valid_max_hz;
 		wr->first_rf_hz = (double)st->freq_hz + vmin;
 		wr->step_hz = (vmax - vmin) / (double)(PAN_WF_BINS - 1);
 		wr->valid = (wr->step_hz > 1.0);
@@ -502,10 +539,13 @@ void ui_panadapter_render(ui_panadapter_t *p, const rig_caps_t *caps,
 		for (int32_t x = 0; x < w; x++) {
 			double rf_hz = rf_start + rf_step * (double)x;
 			double idx_f = (rf_hz - wr->first_rf_hz) * inv_step;
-			if (idx_f < 0.0 || idx_f > (double)(PAN_WF_BINS - 1)) {
+			double max_idx = (double)(PAN_WF_BINS - 1);
+			if (idx_f < -1e-4 || idx_f > max_idx + 1e-4) {
 				dst[x] = wf_bg;
 				continue;
 			}
+			if (idx_f < 0.0) idx_f = 0.0;
+			else if (idx_f > max_idx) idx_f = max_idx;
 			int i0 = (int)idx_f;
 			int i1 = (i0 + 1 < PAN_WF_BINS) ? i0 + 1 : i0;
 			float t = (float)(idx_f - (double)i0);

@@ -1,6 +1,7 @@
 #include "lvgl.h"
 #include "sim_backend.h"
 #include "ui_console.h"
+#include "ui_panadapter.h"
 #include "ui_tiles.h"
 
 #include <assert.h>
@@ -183,11 +184,85 @@ static void check_profile(int32_t w, int32_t h, bool hidpi, const char *label)
 	printf("  [PASS] lvgl_ui_%s (%dx%d hidpi=%d)\n", label, w, h, hidpi ? 1 : 0);
 }
 
+static void test_panadapter_profile_bounds(rig_profile_t profile, double exp_min_hz, double exp_max_hz, const char *label)
+{
+	uint32_t *draw_buf = (uint32_t *)calloc((size_t)(800 * 80), sizeof(uint32_t));
+	lv_init();
+	lv_tick_set_cb(tick_cb);
+	lv_display_t *disp = lv_display_create(800, 480);
+	lv_display_set_color_format(disp, LV_COLOR_FORMAT_XRGB8888);
+	lv_display_set_buffers(disp, draw_buf, NULL, (uint32_t)(800 * 80 * 4), LV_DISPLAY_RENDER_MODE_PARTIAL);
+	lv_display_set_flush_cb(disp, null_flush);
+
+	rig_backend_t *be = sim_backend_create(profile);
+	rig_caps_t caps;
+	rig_state_t st;
+	rig_spectrum_frame_t spec;
+	be->ops->poll(be, g_tick);
+	be->ops->get_caps(be, &caps);
+	be->ops->get_state(be, &st);
+	be->ops->get_spectrum(be, &spec);
+
+	ui_panadapter_t *pan = ui_panadapter_create(lv_screen_active(), 600, 260,
+	                                            ui_theme_get(UI_STYLE_ICOM_TFT), NULL, NULL);
+	ui_panadapter_reset_view(pan, &caps);
+	ui_panadapter_render(pan, &caps, &st, &spec);
+
+	/* Full span: panning far left or right must never move past valid signal edges */
+	ui_panadapter_pan_center(pan, -50000);
+	double c = ui_panadapter_get_center(pan);
+	double half = (double)ui_panadapter_get_span(pan) * 0.5;
+	assert(c - half >= exp_min_hz - 1.0 && c + half <= exp_max_hz + 1.0);
+
+	ui_panadapter_pan_center(pan, 50000);
+	c = ui_panadapter_get_center(pan);
+	half = (double)ui_panadapter_get_span(pan) * 0.5;
+	assert(c - half >= exp_min_hz - 1.0 && c + half <= exp_max_hz + 1.0);
+
+	/* Zoomed in to 12 kHz: verify exact left edge, right edge, and CTR dial centering */
+	ui_panadapter_set_span(pan, 12000);
+	assert(ui_panadapter_get_span(pan) == 12000);
+
+	ui_panadapter_pan_center(pan, -100000);
+	c = ui_panadapter_get_center(pan);
+	assert(c >= exp_min_hz + 6000.0 - 1.0 && c <= exp_min_hz + 6000.0 + 1.0);
+
+	ui_panadapter_pan_center(pan, 100000);
+	c = ui_panadapter_get_center(pan);
+	assert(c >= exp_max_hz - 6000.0 - 1.0 && c <= exp_max_hz - 6000.0 + 1.0);
+
+	ui_panadapter_center_dial(pan);
+	c = ui_panadapter_get_center(pan);
+	assert(c >= -1.0 && c <= 1.0);
+	assert(ui_panadapter_get_span(pan) == 12000);
+
+	/* Zoom out strongly from the right edge and step animation frames */
+	ui_panadapter_pan_center(pan, 100000);
+	ui_panadapter_zoom_factor(pan, 4.0f, 0);
+	for (int i = 0; i < 15; i++) {
+		g_tick += 33;
+		be->ops->poll(be, g_tick);
+		be->ops->get_spectrum(be, &spec);
+		ui_panadapter_render(pan, &caps, &st, &spec);
+	}
+	c = ui_panadapter_get_center(pan);
+	half = (double)ui_panadapter_get_span(pan) * 0.5;
+	assert(c - half >= exp_min_hz - 1.0 && c + half <= exp_max_hz + 1.0);
+
+	ui_panadapter_destroy(pan);
+	be->ops->destroy(be);
+	lv_deinit();
+	free(draw_buf);
+	printf("  [PASS] panadapter_bounds_%s ([%.0f..%.0f])\n", label, exp_min_hz, exp_max_hz);
+}
+
 int main(void)
 {
 	check_profile(800, 480, false, "pi_gen1");
 	check_profile(1280, 720, false, "desktop_pi_gen2");
 	check_profile(1280, 720, true, "tab5_hidpi");
-	printf("LVGL UI suite: 3/3 display profiles passed\n");
+	test_panadapter_profile_bounds(RIG_PROFILE_QMX, -36000.0, 12000.0, "qmx");
+	test_panadapter_profile_bounds(RIG_PROFILE_SBITX, -48000.0, 48000.0, "sbitx");
+	printf("LVGL UI suite: 3/3 display profiles + 2/2 panadapter bounds passed\n");
 	return 0;
 }
