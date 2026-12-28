@@ -1,0 +1,22 @@
+idf_component_register(
+    SRCS
+        "tab5_main.c"
+        "../../../ui_core/ui_theme.c"
+        "../../../ui_core/ui_tiles.c"
+        "../../../ui_core/ui_smeter.c"
+        "../../../ui_core/ui_panadapter.c"
+        "../../../ui_core/ui_console.c"
+        "../../../backends/sim_radio/sim_backend.c"
+        "../../../backends/qmx_usb/qmx_cat.c"
+        "../../../backends/qmx_usb/qmx_iq_fft.c"
+        "../../../backends/qmx_usb/qmx_backend.c"
+        "../../../backends/sbitx_ws/ws_v1_codec.c"
+        "../../../backends/sbitx_ws/sbitx_ws_backend.c"
+    INCLUDE_DIRS
+        "."
+        "../../.."
+        "../../../ui_core"
+        "../../../backends/sim_radio"
+        "../../../backends/qmx_usb"
+        "../../../backends/sbitx_ws"
+)

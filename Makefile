@@ -95,8 +95,8 @@ $(TEST_BUILD_DIR)/test_panadapter_fft: tests/c/test_panadapter_fft.c src/panadap
 $(TEST_BUILD_DIR)/test_ftx_queue: tests/c/test_ftx_queue.c src/modem_ft8.c $(CLU_SOURCES) $(TEST_MOCK_SRCS) ft8_lib/libft8.a | $(TEST_BUILD_DIR)
 	$(CC) $(TEST_SAN_FLAGS) $(TEST_INC) $(GLIB_CFLAGS) -o $@ tests/c/test_ftx_queue.c src/modem_ft8.c $(CLU_SOURCES) $(TEST_MOCK_SRCS) $(FFTOBJ) ft8_lib/libft8.a $(GLIB_LIBS) -lm -pthread
 
-.PHONY: test test-c test-integration test-ui
-test: test-c test-integration test-ui
+.PHONY: test test-c test-integration test-ui test-lvgl test-wasm
+test: test-c test-integration test-ui test-lvgl test-wasm
 
 test-c: $(TEST_C_BINS)
 	@status=0; \
@@ -124,3 +124,9 @@ test-ui: sbitxd-mock
 		echo "=== test-ui: no E2E UI harness yet ==="; \
 	fi
 
+test-lvgl:
+	$(MAKE) -C lvgl-ui -j$$(nproc) tests snapshots drm
+
+test-wasm:
+	$(MAKE) -C lvgl-ui -j$$(nproc) wasm
+	python3 tests/e2e/test_lvgl_wasm.py

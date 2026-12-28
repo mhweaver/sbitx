@@ -4,3 +4,6 @@
 [submodule "clu"]
 	path = clu
 	url = https://github.com/ec1oud/clu.git
+[submodule "lvgl-ui/third_party/lvgl"]
+	path = lvgl-ui/third_party/lvgl
+	url = https://github.com/lvgl/lvgl.git

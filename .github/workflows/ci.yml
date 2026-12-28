@@ -10,7 +10,7 @@ on:
 
 jobs:
   test-all:
-    name: C Regression (ASan/UBSan) + Daemon Watchdog + Web UI E2E
+    name: C + Daemon Watchdog + Web UI + LVGL/QMX + WASM E2E
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout repository with submodules
@@ -29,12 +29,17 @@ jobs:
             libglib2.0-dev \
             libsqlite3-dev \
             libssl-dev \
+            libasound2-dev \
+            libsdl2-dev \
+            libdrm-dev \
+            libpng-dev \
+            emscripten \
             python3-pip
 
-      - name: Install Playwright Chromium for Web UI E2E
+      - name: Install Playwright Chromium for Web & WASM UI E2E
         run: |
           python3 -m pip install --break-system-packages playwright
           python3 -m playwright install --with-deps chromium
 
-      - name: Run full test suite (C + Integration/Watchdog + Web UI E2E)
+      - name: Run full test suite (C + Integration/Watchdog + Web UI + LVGL/QMX + WASM E2E)
         run: make test

@@ -1,0 +1,128 @@
+#include "lvgl.h"
+#include "sim_backend.h"
+#include "ui_console.h"
+#include "ui_tiles.h"
+
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static uint32_t g_tick = 0;
+static uint32_t tick_cb(void) { return g_tick; }
+static void null_flush(lv_display_t *d, const lv_area_t *a, uint8_t *p)
+{
+	(void)a; (void)p;
+	lv_display_flush_ready(d);
+}
+
+static void check_profile(int32_t w, int32_t h, bool hidpi, const char *label)
+{
+	uint32_t *draw_buf = (uint32_t *)calloc((size_t)(w * 80), sizeof(uint32_t));
+	lv_init();
+	lv_tick_set_cb(tick_cb);
+	lv_display_t *disp = lv_display_create(w, h);
+	lv_display_set_color_format(disp, LV_COLOR_FORMAT_XRGB8888);
+	lv_display_set_buffers(disp, draw_buf, NULL, (uint32_t)(w * 80 * 4), LV_DISPLAY_RENDER_MODE_PARTIAL);
+	lv_display_set_flush_cb(disp, null_flush);
+
+	rig_backend_t *qmx = sim_backend_create(RIG_PROFILE_QMX);
+	rig_backend_t *sbx = sim_backend_create(RIG_PROFILE_SBITX);
+	ui_console_t *ui = ui_console_create(lv_screen_active(), qmx, w, h, hidpi, UI_STYLE_ICOM_TFT);
+
+	for (int f = 0; f < 4; f++) {
+		g_tick += 60;
+		ui_console_tick(ui, g_tick);
+		lv_timer_handler();
+	}
+
+	ui_layout_stats_t ls;
+	ui_console_get_layout_stats(ui, &ls);
+	assert(!ls.top_bar_has_style_btn);
+	assert(ls.top_bar_overlaps == 0);
+	assert(ls.visible_top_buttons == 8);
+	assert(!ls.focus_overlay_visible);
+	assert(!ls.dashboard_visible);
+	assert(ls.left_dock_open && ls.right_dock_open);
+	if (hidpi) assert(ls.min_softkey_h >= 60); /* Tab5 ~8-10mm+ target */
+	else assert(ls.min_softkey_h >= 42);
+
+	/* Capability masking: QMX shows RF_GAIN/ATT/PWR/IQ_MODE and hides IF/DRIVE/MIC */
+	rig_caps_t qcaps, scaps;
+	qmx->ops->get_caps(qmx, &qcaps);
+	sbx->ops->get_caps(sbx, &scaps);
+	const ui_tile_def_t *arr[40];
+	int qn = ui_tiles_for_deck(UI_DECK_ALL, &qcaps, arr, 40);
+	bool q_has_rf = false, q_has_if = false;
+	for (int i = 0; i < qn; i++) {
+		if (!strcmp(arr[i]->id, "RF_GAIN")) q_has_rf = true;
+		if (!strcmp(arr[i]->id, "IF")) q_has_if = true;
+	}
+	assert(q_has_rf && !q_has_if);
+
+	/* Switch to sBitx -> shows IF/DRIVE/MIC and hides RF_GAIN/QSK/IQ_MODE */
+	ui_console_set_backend(ui, sbx);
+	ui_console_tick(ui, g_tick + 60);
+	int sn = ui_tiles_for_deck(UI_DECK_ALL, &scaps, arr, 40);
+	bool s_has_rf = false, s_has_if = false;
+	for (int i = 0; i < sn; i++) {
+		if (!strcmp(arr[i]->id, "RF_GAIN")) s_has_rf = true;
+		if (!strcmp(arr[i]->id, "IF")) s_has_if = true;
+	}
+	assert(s_has_if && !s_has_rf);
+
+	/* MFK focus overlay routing on sBitx: AF default -> IF -> AF */
+	rig_state_t st;
+	sbx->ops->get_state(sbx, &st);
+	assert(strcmp(st.mfk_target, "AF") == 0);
+	ui_console_arm_tile_by_id(ui, "IF");
+	ui_console_get_layout_stats(ui, &ls);
+	assert(ls.focus_overlay_visible);
+	sbx->ops->get_state(sbx, &st);
+	assert(strcmp(st.mfk_target, "IF") == 0);
+	int32_t if_before = st.if_gain;
+	int32_t af_before = st.af_gain;
+	sbx->ops->apply_mfk_delta(sbx, 3);
+	sbx->ops->get_state(sbx, &st);
+	assert(st.if_gain == if_before + 6 && st.af_gain == af_before);
+	ui_console_disarm_focus(ui);
+	ui_console_get_layout_stats(ui, &ls);
+	assert(!ls.focus_overlay_visible);
+	sbx->ops->get_state(sbx, &st);
+	assert(strcmp(st.mfk_target, "AF") == 0);
+
+	/* Dock move & close both -> Custom Dashboard -> restore */
+	ui_console_move_active_tab(ui, true);
+	ui_console_set_dock_open(ui, true, false);
+	ui_console_set_dock_open(ui, false, false);
+	ui_console_get_layout_stats(ui, &ls);
+	assert(ls.dashboard_visible);
+	ui_console_set_dock_open(ui, true, true);
+	ui_console_set_dock_open(ui, false, true);
+	ui_console_get_layout_stats(ui, &ls);
+	assert(!ls.dashboard_visible);
+
+	/* All 3 faceplate styles */
+	ui_console_set_style(ui, UI_STYLE_DAYLIGHT);
+	assert(ui_console_get_style(ui) == UI_STYLE_DAYLIGHT);
+	ui_console_set_style(ui, UI_STYLE_NIGHT_OPS);
+	assert(ui_console_get_style(ui) == UI_STYLE_NIGHT_OPS);
+	ui_console_set_style(ui, UI_STYLE_ICOM_TFT);
+	assert(ui_console_get_style(ui) == UI_STYLE_ICOM_TFT);
+
+	ui_console_destroy(ui);
+	qmx->ops->destroy(qmx);
+	sbx->ops->destroy(sbx);
+	lv_deinit();
+	free(draw_buf);
+	printf("  [PASS] lvgl_ui_%s (%dx%d hidpi=%d)\n", label, w, h, hidpi ? 1 : 0);
+}
+
+int main(void)
+{
+	check_profile(800, 480, false, "pi_gen1");
+	check_profile(1280, 720, false, "desktop_pi_gen2");
+	check_profile(1280, 720, true, "tab5_hidpi");
+	printf("LVGL UI suite: 3/3 display profiles passed\n");
+	return 0;
+}

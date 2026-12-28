@@ -1,0 +1,69 @@
+#ifndef UNIFIED_UI_CONSOLE_H
+#define UNIFIED_UI_CONSOLE_H
+
+#include "lvgl.h"
+#include "rig_backend.h"
+#include "ui_theme.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef enum {
+	UI_MOD_PAN = 0,
+	UI_MOD_DIGI,
+	UI_MOD_MAIN,
+	UI_MOD_DSPCW,
+	UI_MOD_ALL,
+	UI_MOD_LOG,
+	UI_MOD_CMD,
+	UI_MOD_SET,
+	UI_MOD_EXT,
+	UI_MOD_COUNT
+} ui_module_id_t;
+
+typedef struct {
+	int visible_top_buttons;
+	int top_bar_overlaps;
+	int top_bar_clipped;
+	int min_softkey_h;
+	bool top_bar_has_style_btn;
+	bool focus_overlay_visible;
+	bool dashboard_visible;
+	bool left_dock_open;
+	bool right_dock_open;
+	int active_deck_tile_count;
+} ui_layout_stats_t;
+
+typedef void (*ui_profile_switch_cb_t)(void *user_data, rig_profile_t profile, bool use_live_ws);
+
+typedef struct ui_console ui_console_t;
+
+ui_console_t *ui_console_create(lv_obj_t *screen, rig_backend_t *backend,
+                                int32_t width, int32_t height, bool hidpi,
+                                ui_style_id_t initial_style);
+void ui_console_destroy(ui_console_t *ui);
+void ui_console_set_profile_cb(ui_console_t *ui, ui_profile_switch_cb_t cb, void *user_data);
+
+void ui_console_tick(ui_console_t *ui, uint64_t now_ms);
+void ui_console_set_backend(ui_console_t *ui, rig_backend_t *backend);
+void ui_console_set_style(ui_console_t *ui, ui_style_id_t style);
+ui_style_id_t ui_console_get_style(const ui_console_t *ui);
+void ui_console_set_hidpi(ui_console_t *ui, bool hidpi);
+
+void ui_console_set_dock_open(ui_console_t *ui, bool is_left, bool open);
+void ui_console_move_active_tab(ui_console_t *ui, bool from_left);
+void ui_console_open_tab(ui_console_t *ui, ui_module_id_t mod);
+void ui_console_arm_tile_by_id(ui_console_t *ui, const char *tile_id);
+void ui_console_disarm_focus(ui_console_t *ui);
+void ui_console_show_keypad(ui_console_t *ui, bool show);
+
+const char *ui_console_get_rig_id(const ui_console_t *ui);
+uint64_t ui_console_get_freq_hz(const ui_console_t *ui);
+void ui_console_get_layout_stats(const ui_console_t *ui, ui_layout_stats_t *out);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* UNIFIED_UI_CONSOLE_H */
