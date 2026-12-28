@@ -329,11 +329,15 @@ static void on_pan_ctrl(lv_event_t *e)
 	ui_console_t *ui = (ui_console_t *)lv_event_get_user_data(e);
 	lv_obj_t *btn = (lv_obj_t *)lv_event_get_target(e);
 	intptr_t act = (intptr_t)lv_obj_get_user_data(btn);
-	if (act == 1) ui_panadapter_pan_center(ui->pan, -4000);
-	else if (act == 2) ui_panadapter_pan_center(ui->pan, 4000);
-	else if (act == 3) ui_panadapter_set_span(ui->pan, 24000);
-	else if (act == 4) ui_panadapter_set_span(ui->pan, ui->caps.native_span_hz > 0 ? ui->caps.native_span_hz : 48000);
-	else if (act == 5) ui_panadapter_set_span(ui->pan, 12000);
+	int32_t cur_span = ui_panadapter_get_span(ui->pan);
+	int32_t pan_step = cur_span / 5;
+	if (pan_step < 1000) pan_step = 1000;
+	if (act == 1) ui_panadapter_pan_center(ui->pan, -pan_step);
+	else if (act == 2) ui_panadapter_pan_center(ui->pan, pan_step);
+	else if (act == 0 || act == 4) ui_panadapter_reset_view(ui->pan, &ui->caps);
+	else if (act == 3) ui_panadapter_zoom_factor(ui->pan, 1.35f, -1);
+	else if (act == 5) ui_panadapter_zoom_factor(ui->pan, 1.0f / 1.35f, -1);
+	refresh_dynamic_labels(ui);
 }
 
 static void on_tile_click(lv_event_t *e)
@@ -536,7 +540,7 @@ static void build_modules(ui_console_t *ui)
 	lv_label_set_text(ui->pan_info_lbl, "SPAN 48k");
 
 	static const struct { const char *lbl; intptr_t act; } pbtns[] = {
-		{ "<", 1 }, { "CTR", 0 }, { ">", 2 }, { "12k", 5 }, { "24k", 3 }, { "FULL", 4 }
+		{ "<", 1 }, { "CTR", 0 }, { ">", 2 }, { "-", 3 }, { "+", 5 }, { "FULL", 4 }
 	};
 	for (int i = 0; i < 6; i++) {
 		lv_obj_t *b = lv_button_create(ui->pan_toolbar);
@@ -552,7 +556,7 @@ static void build_modules(ui_console_t *ui)
 	}
 
 	ui->pan = ui_panadapter_create(ui->pan_wrap, 480, 260, p, on_pan_tune, ui);
-	ui_panadapter_set_span(ui->pan, ui->caps.native_span_hz > 0 ? ui->caps.native_span_hz : 48000);
+	ui_panadapter_reset_view(ui->pan, &ui->caps);
 
 	ui->pan_spots = lv_obj_create(ui->pan_wrap);
 	lv_obj_set_size(ui->pan_spots, LV_PCT(100), 28);
@@ -919,9 +923,10 @@ static void refresh_dynamic_labels(ui_console_t *ui)
 
 	if (ui->pan_info_lbl) {
 		char pinfo[48];
-		snprintf(pinfo, sizeof(pinfo), "%s  %dHz  %s",
+		float span_khz = ui->pan ? (ui_panadapter_get_span(ui->pan) / 1000.0f) : 48.0f;
+		snprintf(pinfo, sizeof(pinfo), "%s  %dHz  %.1fk",
 		         ui->state.mode, (int)abs(ui->state.bw_high_hz - ui->state.bw_low_hz),
-		         ui->caps.profile == RIG_PROFILE_QMX ? "48k(+12k)" : "96k");
+		         span_khz);
 		lv_label_set_text(ui->pan_info_lbl, pinfo);
 	}
 
@@ -1500,6 +1505,50 @@ void ui_console_tick(ui_console_t *ui, uint64_t now_ms)
 
 const char *ui_console_get_rig_id(const ui_console_t *ui) { return ui ? ui->caps.rig_id : ""; }
 uint64_t ui_console_get_freq_hz(const ui_console_t *ui) { return ui ? ui->state.freq_hz : 0; }
+
+int32_t ui_console_get_pan_span(const ui_console_t *ui)
+{
+	return (ui && ui->pan) ? ui_panadapter_get_span(ui->pan) : 0;
+}
+
+void ui_console_pan_reset(ui_console_t *ui)
+{
+	if (!ui || !ui->pan) return;
+	ui_panadapter_reset_view(ui->pan, &ui->caps);
+	refresh_dynamic_labels(ui);
+}
+
+void ui_console_handle_wheel(ui_console_t *ui, int32_t x, int32_t y, int32_t delta_y)
+{
+	if (!ui || delta_y == 0) return;
+
+	bool pan_visible = (ui->left_open && ui->left_active == UI_MOD_PAN) ||
+	                   (ui->right_open && ui->right_active == UI_MOD_PAN);
+	if (pan_visible && ui->pan) {
+		lv_obj_t *po = ui_panadapter_obj(ui->pan);
+		if (po) {
+			lv_obj_update_layout(ui->screen);
+			lv_area_t pc;
+			lv_obj_get_coords(po, &pc);
+			if (x >= pc.x1 && x <= pc.x2 && y >= pc.y1 && y <= pc.y2) {
+				float factor = (delta_y < 0) ? 0.80f : 1.25f;
+				ui_panadapter_zoom_factor(ui->pan, factor, x - pc.x1);
+				refresh_dynamic_labels(ui);
+				return;
+			}
+		}
+	}
+
+	if (!ui->state.vfo_lock && ui->backend && ui->backend->ops->set_freq) {
+		int64_t step = (ui->state.step_hz > 0) ? (int64_t)ui->state.step_hz : 100;
+		int64_t delta = (delta_y < 0) ? step : -step;
+		int64_t next_f = (int64_t)ui->state.freq_hz + delta;
+		if (next_f < 100000) next_f = 100000;
+		ui->backend->ops->set_freq(ui->backend, (uint64_t)next_f);
+		ui->backend->ops->get_state(ui->backend, &ui->state);
+		refresh_dynamic_labels(ui);
+	}
+}
 
 void ui_console_get_layout_stats(const ui_console_t *ui, ui_layout_stats_t *out)
 {

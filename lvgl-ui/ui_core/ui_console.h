@@ -60,6 +60,9 @@ void ui_console_show_keypad(ui_console_t *ui, bool show);
 
 const char *ui_console_get_rig_id(const ui_console_t *ui);
 uint64_t ui_console_get_freq_hz(const ui_console_t *ui);
+void ui_console_handle_wheel(ui_console_t *ui, int32_t x, int32_t y, int32_t delta_y);
+int32_t ui_console_get_pan_span(const ui_console_t *ui);
+void ui_console_pan_reset(ui_console_t *ui);
 void ui_console_get_layout_stats(const ui_console_t *ui, ui_layout_stats_t *out);
 
 #ifdef __cplusplus

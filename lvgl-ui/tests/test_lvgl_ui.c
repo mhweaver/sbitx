@@ -102,6 +102,20 @@ static void check_profile(int32_t w, int32_t h, bool hidpi, const char *label)
 	ui_console_get_layout_stats(ui, &ls);
 	assert(!ls.dashboard_visible);
 
+	ui_console_move_active_tab(ui, false);
+	ui_console_open_tab(ui, UI_MOD_PAN);
+	/* Panadapter smooth zoom (wheel over pan) vs VFO tune (wheel over VFO well) */
+	int32_t span0 = ui_console_get_pan_span(ui);
+	uint64_t freq0 = ui_console_get_freq_hz(ui);
+	ui_console_handle_wheel(ui, w / 4, h / 2, -120); /* Over PAN -> zoom IN, freq unchanged */
+	int32_t span1 = ui_console_get_pan_span(ui);
+	assert(span1 < span0);
+	assert(ui_console_get_freq_hz(ui) == freq0);
+	ui_console_pan_reset(ui);
+	assert(ui_console_get_pan_span(ui) == span0);
+	ui_console_handle_wheel(ui, 40, 20, -120); /* Over top-bar VFO -> tune freq UP */
+	assert(ui_console_get_freq_hz(ui) > freq0);
+
 	/* All 3 faceplate styles */
 	ui_console_set_style(ui, UI_STYLE_DAYLIGHT);
 	assert(ui_console_get_style(ui) == UI_STYLE_DAYLIGHT);

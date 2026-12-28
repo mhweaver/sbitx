@@ -222,11 +222,7 @@ int main(int argc, char **argv)
 			else if (ev.type == SDL_MOUSEWHEEL) { g_wheel_dy += ev.wheel.y; }
 		}
 		if (g_wheel_dy != 0) {
-			rig_state_t st;
-			be->ops->get_state(be, &st);
-			if (be->ops->set_freq && !st.vfo_lock) {
-				be->ops->set_freq(be, (uint64_t)((int64_t)st.freq_hz + (int64_t)g_wheel_dy * st.step_hz));
-			}
+			ui_console_handle_wheel(ui, g_mouse_x, g_mouse_y, -g_wheel_dy);
 			g_wheel_dy = 0;
 		}
 		g_tick_ms = (uint32_t)(now_mono_ms() - t0);

@@ -145,14 +145,9 @@ EMSCRIPTEN_KEEPALIVE void wasm_pointer_event(int x, int y, int down)
 	g_ptr_down = (down != 0);
 }
 
-EMSCRIPTEN_KEEPALIVE void wasm_wheel_event(int delta_y)
+EMSCRIPTEN_KEEPALIVE void wasm_wheel_event(int x, int y, int delta_y)
 {
-	if (!g_backend || !g_backend->ops->set_freq) return;
-	rig_state_t st;
-	g_backend->ops->get_state(g_backend, &st);
-	if (st.vfo_lock) return;
-	int dir = (delta_y < 0) ? 1 : -1;
-	g_backend->ops->set_freq(g_backend, (uint64_t)((int64_t)st.freq_hz + (int64_t)dir * st.step_hz));
+	ui_console_handle_wheel(g_ui, x, y, delta_y);
 }
 
 EMSCRIPTEN_KEEPALIVE const char *wasm_get_rig_id(void) { return ui_console_get_rig_id(g_ui); }
