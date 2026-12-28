@@ -83,6 +83,25 @@ def run_case(browser, url: str, name: str, vw: int, vh: int):
     assert page.evaluate("() => window.__lvglWasm.getRigId()") == "sbitx"
     assert page.evaluate("() => window.__lvglWasm.getFreqHz()") == 14074000
 
+    # Test Tab5 Hi-DPI locks exact 1280x720 resolution (even on narrow viewports)
+    page.locator("#btn-tab5").click()
+    time.sleep(0.25)
+    assert page.evaluate("() => window.__lvglWasm.getHidpi()") == 1
+    assert page.evaluate("() => window.__lvglWasm.getWidth()") == 1280
+    assert page.evaluate("() => window.__lvglWasm.getHeight()") == 720
+    assert page.evaluate("() => document.getElementById('stage').classList.contains('tab5-locked')")
+    locked_box = page.locator("#lvgl-canvas").bounding_box()
+    assert abs(locked_box["width"] - 1280) <= 1 and abs(locked_box["height"] - 720) <= 1, \
+        f"[{name}] Tab5 locked canvas box mismatch: {locked_box}"
+
+    # Disable Tab5 lock -> canvas unlocks to fit viewport
+    page.evaluate("() => window.__lvglWasm.setHidpi(false)")
+    time.sleep(0.25)
+    assert page.evaluate("() => window.__lvglWasm.getHidpi()") == 0
+    assert not page.evaluate("() => document.getElementById('stage').classList.contains('tab5-locked')")
+    unlocked_box = page.locator("#lvgl-canvas").bounding_box()
+    assert unlocked_box["width"] <= vw + 1, f"[{name}] Unlocked canvas exceeds viewport: {unlocked_box}"
+
     # Test real pointer click on canvas (no crash, frame counter keeps advancing)
     f0 = page.evaluate("() => window.__lvglWasm.getFrames()")
     box = page.locator("#lvgl-canvas").bounding_box()

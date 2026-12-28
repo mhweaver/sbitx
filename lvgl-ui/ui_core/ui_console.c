@@ -28,6 +28,8 @@ struct ui_console {
 	rig_backend_t *backend;
 	int32_t w;
 	int32_t h;
+	int32_t base_w;
+	int32_t base_h;
 	bool hidpi;
 	ui_style_id_t style_id;
 	const ui_palette_t *pal;
@@ -42,6 +44,8 @@ struct ui_console {
 
 	ui_profile_switch_cb_t on_profile_switch;
 	void *profile_ud;
+	ui_hidpi_cb_t on_hidpi_change;
+	void *hidpi_ud;
 
 	/* Dock assignment state */
 	int8_t mod_side[UI_MOD_COUNT]; /* 0 = left dock, 1 = right dock */
@@ -706,8 +710,8 @@ static void build_modules(ui_console_t *ui)
 	lv_label_set_text(dp_hdr, "DISPLAY ERGONOMICS");
 	lv_obj_set_style_text_font(dp_hdr, ui->met.font_label, 0);
 	lv_obj_set_style_text_color(dp_hdr, ui_col(p->fg_legend), 0);
-	make_hw_btn(ui->set_wrap, "TAB5 HI-DPI", ui->hidpi ? "ON (294 PPI)" : "OFF (STD)",
-	            180, ui->met.tile_min_h, ui, ui->hidpi, on_hidpi_toggle, ui);
+	make_hw_btn(ui->set_wrap, "TAB5 HI-DPI", ui->hidpi ? "ON (1280x720)" : "OFF (STD)",
+	            196, ui->met.tile_min_h, ui, ui->hidpi, on_hidpi_toggle, ui);
 
 	/* EXT — SWR Sweep & Diagnostics */
 	ui->ext_wrap = lv_obj_create(ui->screen);
@@ -1298,8 +1302,10 @@ ui_console_t *ui_console_create(lv_obj_t *screen, rig_backend_t *backend,
 	if (!ui) return NULL;
 	ui->screen = screen;
 	ui->backend = backend;
-	ui->w = width;
-	ui->h = height;
+	ui->base_w = width;
+	ui->base_h = height;
+	ui->w = hidpi ? UI_TAB5_WIDTH : width;
+	ui->h = hidpi ? UI_TAB5_HEIGHT : height;
 	ui->hidpi = hidpi;
 	ui->style_id = initial_style;
 	ui->left_open = true;
@@ -1347,6 +1353,13 @@ void ui_console_set_profile_cb(ui_console_t *ui, ui_profile_switch_cb_t cb, void
 	ui->profile_ud = user_data;
 }
 
+void ui_console_set_hidpi_cb(ui_console_t *ui, ui_hidpi_cb_t cb, void *user_data)
+{
+	if (!ui) return;
+	ui->on_hidpi_change = cb;
+	ui->hidpi_ud = user_data;
+}
+
 static void free_child_drivers(ui_console_t *ui)
 {
 	if (ui->pan) { ui_panadapter_destroy(ui->pan); ui->pan = NULL; }
@@ -1386,10 +1399,18 @@ void ui_console_set_hidpi(ui_console_t *ui, bool hidpi)
 {
 	if (!ui || ui->hidpi == hidpi) return;
 	ui->hidpi = hidpi;
+	ui->w = hidpi ? UI_TAB5_WIDTH : ui->base_w;
+	ui->h = hidpi ? UI_TAB5_HEIGHT : ui->base_h;
 	ui->min_tile_h_observed = 0;
+	if (ui->on_hidpi_change)
+		ui->on_hidpi_change(ui->hidpi_ud, ui->hidpi, ui->w, ui->h);
 	free_child_drivers(ui);
 	build_chrome(ui);
 }
+
+bool ui_console_get_hidpi(const ui_console_t *ui) { return ui ? ui->hidpi : false; }
+int32_t ui_console_get_width(const ui_console_t *ui) { return ui ? ui->w : 0; }
+int32_t ui_console_get_height(const ui_console_t *ui) { return ui ? ui->h : 0; }
 
 void ui_console_set_dock_open(ui_console_t *ui, bool is_left, bool open)
 {

@@ -16,19 +16,41 @@ static void null_flush(lv_display_t *d, const lv_area_t *a, uint8_t *p)
 	lv_display_flush_ready(d);
 }
 
+typedef struct {
+	lv_display_t *disp;
+	bool called;
+	bool last_hidpi;
+	int32_t last_w;
+	int32_t last_h;
+} test_hidpi_ctx_t;
+
+static void test_hidpi_cb(void *ud, bool hidpi, int32_t w, int32_t h)
+{
+	test_hidpi_ctx_t *ctx = (test_hidpi_ctx_t *)ud;
+	ctx->called = true;
+	ctx->last_hidpi = hidpi;
+	ctx->last_w = w;
+	ctx->last_h = h;
+	lv_display_set_resolution(ctx->disp, w, h);
+}
+
 static void check_profile(int32_t w, int32_t h, bool hidpi, const char *label)
 {
-	uint32_t *draw_buf = (uint32_t *)calloc((size_t)(w * 80), sizeof(uint32_t));
+	int32_t max_w = (w > UI_TAB5_WIDTH) ? w : UI_TAB5_WIDTH;
+	uint32_t *draw_buf = (uint32_t *)calloc((size_t)(max_w * 80), sizeof(uint32_t));
 	lv_init();
 	lv_tick_set_cb(tick_cb);
 	lv_display_t *disp = lv_display_create(w, h);
 	lv_display_set_color_format(disp, LV_COLOR_FORMAT_XRGB8888);
-	lv_display_set_buffers(disp, draw_buf, NULL, (uint32_t)(w * 80 * 4), LV_DISPLAY_RENDER_MODE_PARTIAL);
+	lv_display_set_buffers(disp, draw_buf, NULL, (uint32_t)(max_w * 80 * 4), LV_DISPLAY_RENDER_MODE_PARTIAL);
 	lv_display_set_flush_cb(disp, null_flush);
+
+	test_hidpi_ctx_t hctx = { .disp = disp, .called = false, .last_hidpi = false, .last_w = 0, .last_h = 0 };
 
 	rig_backend_t *qmx = sim_backend_create(RIG_PROFILE_QMX);
 	rig_backend_t *sbx = sim_backend_create(RIG_PROFILE_SBITX);
 	ui_console_t *ui = ui_console_create(lv_screen_active(), qmx, w, h, hidpi, UI_STYLE_ICOM_TFT);
+	ui_console_set_hidpi_cb(ui, test_hidpi_cb, &hctx);
 
 	for (int f = 0; f < 4; f++) {
 		g_tick += 60;
@@ -44,8 +66,14 @@ static void check_profile(int32_t w, int32_t h, bool hidpi, const char *label)
 	assert(!ls.focus_overlay_visible);
 	assert(!ls.dashboard_visible);
 	assert(ls.left_dock_open && ls.right_dock_open);
-	if (hidpi) assert(ls.min_softkey_h >= 60); /* Tab5 ~8-10mm+ target */
-	else assert(ls.min_softkey_h >= 42);
+	if (hidpi) {
+		assert(ls.min_softkey_h >= 60); /* Tab5 ~8-10mm+ target */
+		assert(ui_console_get_hidpi(ui) == true);
+		assert(ui_console_get_width(ui) == UI_TAB5_WIDTH);
+		assert(ui_console_get_height(ui) == UI_TAB5_HEIGHT);
+	} else {
+		assert(ls.min_softkey_h >= 42);
+	}
 
 	/* Capability masking: QMX shows RF_GAIN/ATT/PWR/IQ_MODE and hides IF/DRIVE/MIC */
 	rig_caps_t qcaps, scaps;
@@ -123,6 +151,29 @@ static void check_profile(int32_t w, int32_t h, bool hidpi, const char *label)
 	assert(ui_console_get_style(ui) == UI_STYLE_NIGHT_OPS);
 	ui_console_set_style(ui, UI_STYLE_ICOM_TFT);
 	assert(ui_console_get_style(ui) == UI_STYLE_ICOM_TFT);
+
+	/* Tab5 Hi-DPI runtime toggle locks 1280x720 and restores base resolution */
+	if (!hidpi) {
+		hctx.called = false;
+		ui_console_set_hidpi(ui, true);
+		g_tick += 60;
+		ui_console_tick(ui, g_tick);
+		lv_timer_handler();
+		assert(hctx.called && hctx.last_hidpi == true);
+		assert(hctx.last_w == UI_TAB5_WIDTH && hctx.last_h == UI_TAB5_HEIGHT);
+		assert(ui_console_get_width(ui) == UI_TAB5_WIDTH && ui_console_get_height(ui) == UI_TAB5_HEIGHT);
+		ui_console_get_layout_stats(ui, &ls);
+		assert(ls.top_bar_overlaps == 0 && ls.min_softkey_h >= 60);
+
+		hctx.called = false;
+		ui_console_set_hidpi(ui, false);
+		g_tick += 60;
+		ui_console_tick(ui, g_tick);
+		lv_timer_handler();
+		assert(hctx.called && hctx.last_hidpi == false);
+		assert(hctx.last_w == w && hctx.last_h == h);
+		assert(ui_console_get_width(ui) == w && ui_console_get_height(ui) == h);
+	}
 
 	ui_console_destroy(ui);
 	qmx->ops->destroy(qmx);

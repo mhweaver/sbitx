@@ -150,6 +150,21 @@ EMSCRIPTEN_KEEPALIVE void wasm_wheel_event(int x, int y, int delta_y)
 	ui_console_handle_wheel(g_ui, x, y, delta_y);
 }
 
+EM_JS(void, js_set_tab5_lock, (int locked, int w, int h), {
+	if (window._setTab5Lock) window._setTab5Lock(!!locked, w, h);
+});
+
+static void hidpi_change_cb(void *ud, bool hidpi, int32_t w, int32_t h)
+{
+	(void)ud;
+	js_set_tab5_lock(hidpi ? 1 : 0, w, h);
+}
+
+EMSCRIPTEN_KEEPALIVE void wasm_set_hidpi(int on) { ui_console_set_hidpi(g_ui, on != 0); }
+EMSCRIPTEN_KEEPALIVE int wasm_get_hidpi(void) { return ui_console_get_hidpi(g_ui) ? 1 : 0; }
+EMSCRIPTEN_KEEPALIVE int wasm_get_width(void) { return ui_console_get_width(g_ui); }
+EMSCRIPTEN_KEEPALIVE int wasm_get_height(void) { return ui_console_get_height(g_ui); }
+
 EMSCRIPTEN_KEEPALIVE const char *wasm_get_rig_id(void) { return ui_console_get_rig_id(g_ui); }
 EMSCRIPTEN_KEEPALIVE int wasm_get_style(void) { return (int)ui_console_get_style(g_ui); }
 EMSCRIPTEN_KEEPALIVE uint32_t wasm_get_freq_hz(void) { return (uint32_t)ui_console_get_freq_hz(g_ui); }
@@ -203,6 +218,7 @@ int main(void)
 	g_backend = sim_backend_create(RIG_PROFILE_QMX);
 	g_ui = ui_console_create(lv_screen_active(), g_backend, WASM_W, WASM_H, false, UI_STYLE_ICOM_TFT);
 	ui_console_set_profile_cb(g_ui, switch_profile_cb, NULL);
+	ui_console_set_hidpi_cb(g_ui, hidpi_change_cb, NULL);
 
 	emscripten_set_main_loop(main_loop_cb, 30, 1);
 	return 0;

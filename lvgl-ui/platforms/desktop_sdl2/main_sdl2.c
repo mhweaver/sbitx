@@ -148,6 +148,22 @@ static uint64_t now_mono_ms(void)
 	return (uint64_t)ts.tv_sec * 1000ULL + (uint64_t)ts.tv_nsec / 1000000ULL;
 }
 
+typedef struct {
+	lv_display_t *disp;
+	bool resize_needed;
+} sdl_hidpi_ctx_t;
+
+static void sdl_hidpi_cb(void *ud, bool on, int32_t nw, int32_t nh)
+{
+	(void)on;
+	sdl_hidpi_ctx_t *ctx = (sdl_hidpi_ctx_t *)ud;
+	if (nw <= 0 || nh <= 0) return;
+	g_w = nw;
+	g_h = nh;
+	lv_display_set_resolution(ctx->disp, g_w, g_h);
+	ctx->resize_needed = true;
+}
+
 int main(int argc, char **argv)
 {
 	const char *snap_dir = NULL;
@@ -175,6 +191,11 @@ int main(int argc, char **argv)
 
 	if (snap_dir) return run_snapshots(snap_dir);
 
+	if (hidpi) {
+		g_w = UI_TAB5_WIDTH;
+		g_h = UI_TAB5_HEIGHT;
+	}
+
 	if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_TIMER) != 0) {
 		fprintf(stderr, "SDL_Init failed: %s\n", SDL_GetError());
 		return 1;
@@ -185,14 +206,16 @@ int main(int argc, char **argv)
 	SDL_Renderer *ren = SDL_CreateRenderer(win, -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
 	SDL_Texture *tex = SDL_CreateTexture(ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, g_w, g_h);
 
-	g_fb = (uint32_t *)calloc((size_t)(g_w * g_h), sizeof(uint32_t));
-	uint32_t *draw_buf = (uint32_t *)calloc((size_t)(g_w * 120), sizeof(uint32_t));
+	int32_t max_w = (g_w > UI_TAB5_WIDTH) ? g_w : UI_TAB5_WIDTH;
+	int32_t max_h = (g_h > UI_TAB5_HEIGHT) ? g_h : UI_TAB5_HEIGHT;
+	g_fb = (uint32_t *)calloc((size_t)(max_w * max_h), sizeof(uint32_t));
+	uint32_t *draw_buf = (uint32_t *)calloc((size_t)(max_w * 120), sizeof(uint32_t));
 
 	lv_init();
 	lv_tick_set_cb(get_tick_cb);
 	lv_display_t *disp = lv_display_create(g_w, g_h);
 	lv_display_set_color_format(disp, LV_COLOR_FORMAT_XRGB8888);
-	lv_display_set_buffers(disp, draw_buf, NULL, (uint32_t)(g_w * 120 * 4), LV_DISPLAY_RENDER_MODE_PARTIAL);
+	lv_display_set_buffers(disp, draw_buf, NULL, (uint32_t)(max_w * 120 * 4), LV_DISPLAY_RENDER_MODE_PARTIAL);
 	lv_display_set_flush_cb(disp, fb_flush_cb);
 
 	lv_indev_t *indev = lv_indev_create();
@@ -208,7 +231,10 @@ int main(int argc, char **argv)
 		be = sim_backend_create(!strcmp(rig_arg, "sbitx") ? RIG_PROFILE_SBITX : RIG_PROFILE_QMX);
 	}
 
+	sdl_hidpi_ctx_t hidpi_ctx = { .disp = disp, .resize_needed = false };
+
 	ui_console_t *ui = ui_console_create(lv_screen_active(), be, g_w, g_h, hidpi, style);
+	ui_console_set_hidpi_cb(ui, sdl_hidpi_cb, &hidpi_ctx);
 
 	bool running = true;
 	uint64_t t0 = now_mono_ms();
@@ -228,6 +254,15 @@ int main(int argc, char **argv)
 		g_tick_ms = (uint32_t)(now_mono_ms() - t0);
 		ui_console_tick(ui, g_tick_ms);
 		lv_timer_handler();
+		if (hidpi_ctx.resize_needed) {
+			hidpi_ctx.resize_needed = false;
+			SDL_SetWindowSize(win, g_w, g_h);
+			if (tex) SDL_DestroyTexture(tex);
+			tex = SDL_CreateTexture(ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, g_w, g_h);
+			memset(g_fb, 0, (size_t)(g_w * g_h) * sizeof(uint32_t));
+			lv_obj_invalidate(lv_screen_active());
+			lv_timer_handler();
+		}
 		SDL_UpdateTexture(tex, NULL, g_fb, g_w * 4);
 		SDL_RenderClear(ren);
 		SDL_RenderCopy(ren, tex, NULL, NULL);

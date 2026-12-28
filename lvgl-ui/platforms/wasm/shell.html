@@ -18,17 +18,34 @@
     background: #0d1a2b; border-bottom: 1px solid #2f4e73;
     display: flex; align-items: center; justify-content: space-between;
     font-size: 12px; gap: 8px;
+    overflow-x: auto; white-space: nowrap;
   }
-  #bar .grp { display: flex; align-items: center; gap: 6px; }
+  #bar .grp { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
   #bar button {
     background: #162840; color: #ecf4ff; border: 1px solid #3a6290;
     padding: 3px 8px; font-size: 11px; cursor: pointer; border-radius: 2px;
+    white-space: nowrap; flex-shrink: 0;
   }
   #bar button:hover { background: #1e4672; }
+  #bar button.active { background: #1e4672; border-color: #4ec8ff; color: #ffffff; }
   #stage {
     flex: 1; min-height: 0;
     display: flex; align-items: center; justify-content: center;
     background: #020408; overflow: hidden;
+  }
+  #stage.tab5-locked {
+    overflow: auto;
+    align-items: safe center;
+    justify-content: safe center;
+  }
+  #stage.tab5-locked #lvgl-canvas {
+    width: 1280px; height: 720px;
+    min-width: 1280px; min-height: 720px;
+    max-width: 1280px; max-height: 720px;
+    flex: 0 0 auto;
+    object-fit: fill;
+    outline: 1px solid #3a6290;
+    box-shadow: 0 0 18px rgba(0, 0, 0, 0.65);
   }
   #lvgl-canvas {
     width: 100%; height: 100%;
@@ -51,14 +68,51 @@
       <button id="btn-icom">Icom TFT</button>
       <button id="btn-day">Daylight</button>
       <button id="btn-night">Night Ops</button>
+      <button id="btn-tab5">Tab5 Hi-DPI</button>
     </div>
   </div>
   <div id="stage">
     <canvas id="lvgl-canvas" width="1280" height="720"></canvas>
   </div>
 <script>
+  const stageEl = document.getElementById('stage');
   const canvas = document.getElementById('lvgl-canvas');
   const statusEl = document.getElementById('status');
+  const btnTab5 = document.getElementById('btn-tab5');
+  let baseStatus = 'LIVE (QMX+ 48kHz Sim)';
+  let tab5Locked = false;
+  let tab5W = 1280;
+  let tab5H = 720;
+
+  function updateStatusText() {
+    statusEl.textContent = baseStatus + (tab5Locked ? ' • Tab5 ' + tab5W + 'x' + tab5H + ' LOCKED' : '');
+  }
+
+  window._setTab5Lock = (locked, w, h) => {
+    tab5Locked = !!locked;
+    if (w > 0 && h > 0) {
+      tab5W = w;
+      tab5H = h;
+    }
+    stageEl.classList.toggle('tab5-locked', tab5Locked);
+    btnTab5.classList.toggle('active', tab5Locked);
+    if (tab5Locked) {
+      canvas.style.width = tab5W + 'px';
+      canvas.style.height = tab5H + 'px';
+      canvas.style.minWidth = tab5W + 'px';
+      canvas.style.minHeight = tab5H + 'px';
+      canvas.style.maxWidth = tab5W + 'px';
+      canvas.style.maxHeight = tab5H + 'px';
+    } else {
+      canvas.style.width = '';
+      canvas.style.height = '';
+      canvas.style.minWidth = '';
+      canvas.style.minHeight = '';
+      canvas.style.maxWidth = '';
+      canvas.style.maxHeight = '';
+    }
+    updateStatusText();
+  };
 
   function mapPt(ev) {
     const r = canvas.getBoundingClientRect();
@@ -81,12 +135,14 @@
     },
     onRuntimeInitialized() {
       ready = true;
-      statusEl.textContent = 'LIVE (QMX+ 48kHz Sim)';
-      document.getElementById('btn-qmx').onclick = () => { Module._wasm_switch_rig(0); statusEl.textContent = 'LIVE (QMX+ 48kHz Sim)'; };
-      document.getElementById('btn-sbitx').onclick = () => { Module._wasm_switch_rig(1); statusEl.textContent = 'LIVE (sBitx 96kHz Sim)'; };
+      baseStatus = 'LIVE (QMX+ 48kHz Sim)';
+      updateStatusText();
+      document.getElementById('btn-qmx').onclick = () => { Module._wasm_switch_rig(0); baseStatus = 'LIVE (QMX+ 48kHz Sim)'; updateStatusText(); };
+      document.getElementById('btn-sbitx').onclick = () => { Module._wasm_switch_rig(1); baseStatus = 'LIVE (sBitx 96kHz Sim)'; updateStatusText(); };
       document.getElementById('btn-icom').onclick = () => Module._wasm_set_style(0);
       document.getElementById('btn-day').onclick = () => Module._wasm_set_style(1);
       document.getElementById('btn-night').onclick = () => Module._wasm_set_style(2);
+      btnTab5.onclick = () => Module._wasm_set_hidpi(Module._wasm_get_hidpi() ? 0 : 1);
       canvas.addEventListener('pointerdown', (e) => {
         canvas.setPointerCapture(e.pointerId);
         const [x, y] = mapPt(e);
@@ -112,6 +168,10 @@
         getFrames: () => Module._wasm_get_frame_count(),
         switchRig: (isSbitx) => Module._wasm_switch_rig(isSbitx ? 1 : 0),
         setStyle: (s) => Module._wasm_set_style(s),
+        setHidpi: (on) => Module._wasm_set_hidpi(on ? 1 : 0),
+        getHidpi: () => Module._wasm_get_hidpi(),
+        getWidth: () => Module._wasm_get_width(),
+        getHeight: () => Module._wasm_get_height(),
       };
     }
   };

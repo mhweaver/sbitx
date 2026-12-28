@@ -35,7 +35,11 @@ typedef struct {
 	int active_deck_tile_count;
 } ui_layout_stats_t;
 
+#define UI_TAB5_WIDTH  1280
+#define UI_TAB5_HEIGHT 720
+
 typedef void (*ui_profile_switch_cb_t)(void *user_data, rig_profile_t profile, bool use_live_ws);
+typedef void (*ui_hidpi_cb_t)(void *user_data, bool hidpi, int32_t width, int32_t height);
 
 typedef struct ui_console ui_console_t;
 
@@ -44,12 +48,16 @@ ui_console_t *ui_console_create(lv_obj_t *screen, rig_backend_t *backend,
                                 ui_style_id_t initial_style);
 void ui_console_destroy(ui_console_t *ui);
 void ui_console_set_profile_cb(ui_console_t *ui, ui_profile_switch_cb_t cb, void *user_data);
+void ui_console_set_hidpi_cb(ui_console_t *ui, ui_hidpi_cb_t cb, void *user_data);
 
 void ui_console_tick(ui_console_t *ui, uint64_t now_ms);
 void ui_console_set_backend(ui_console_t *ui, rig_backend_t *backend);
 void ui_console_set_style(ui_console_t *ui, ui_style_id_t style);
 ui_style_id_t ui_console_get_style(const ui_console_t *ui);
 void ui_console_set_hidpi(ui_console_t *ui, bool hidpi);
+bool ui_console_get_hidpi(const ui_console_t *ui);
+int32_t ui_console_get_width(const ui_console_t *ui);
+int32_t ui_console_get_height(const ui_console_t *ui);
 
 void ui_console_set_dock_open(ui_console_t *ui, bool is_left, bool open);
 void ui_console_move_active_tab(ui_console_t *ui, bool from_left);
