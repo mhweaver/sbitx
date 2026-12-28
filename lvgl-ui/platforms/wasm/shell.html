@@ -42,8 +42,8 @@
 <body>
   <div id="bar">
     <div class="grp">
-      <strong>LVGL v9.2 WASM</strong>
-      <span id="status">Loading WebAssembly…</span>
+      <strong>LVGL v9.2 Console</strong>
+      <span id="status">Loading LVGL console…</span>
     </div>
     <div class="grp">
       <button id="btn-qmx">Sim QMX+</button>
@@ -75,6 +75,10 @@
   let ready = false;
   var Module = {
     canvas,
+    onAbort(what) {
+      statusEl.textContent = 'Runtime error: ' + what;
+      statusEl.style.color = '#ff6b6b';
+    },
     onRuntimeInitialized() {
       ready = true;
       statusEl.textContent = 'LIVE (QMX+ 48kHz Sim)';

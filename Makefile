@@ -128,5 +128,5 @@ test-lvgl:
 	$(MAKE) -C lvgl-ui -j$$(nproc) tests snapshots drm
 
 test-wasm:
-	$(MAKE) -C lvgl-ui -j$$(nproc) wasm
+	$(MAKE) -C lvgl-ui -j$$(nproc) wasm wasm-single
 	python3 tests/e2e/test_lvgl_wasm.py

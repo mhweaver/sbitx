@@ -19,82 +19,107 @@ def launch_browser(p):
     return p.chromium.launch(headless=True)
 
 
-def start_server(directory: Path):
-    handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(directory))
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+def start_server(directory: Path, csp_header: str = ""):
+    class Handler(http.server.SimpleHTTPRequestHandler):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, directory=str(directory), **kwargs)
+
+        def end_headers(self):
+            if csp_header:
+                self.send_header("Content-Security-Policy", csp_header)
+            super().end_headers()
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     port = server.server_address[1]
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     return server, port
 
 
+def run_case(browser, url: str, name: str, vw: int, vh: int):
+    ctx = browser.new_context(viewport={"width": vw, "height": vh})
+    page = ctx.new_page()
+    errors = []
+    page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
+    page.on("pageerror", lambda e: errors.append(str(e)))
+
+    page.goto(url, wait_until="load")
+    page.wait_for_function("() => window.__lvglWasm && window.__lvglWasm.getFrames() >= 4", timeout=20000)
+
+    assert page.evaluate("() => window.__lvglWasm.getRigId()") == "qmx+"
+    assert page.evaluate("() => window.__lvglWasm.getStyle()") == 0
+
+    # Ensure rendered canvas has vivid non-blank pixels
+    uniq_icom = page.evaluate("""() => {
+      const c = document.getElementById('lvgl-canvas');
+      const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+      const s = new Set(); let sum = 0;
+      for (let i = 0; i < d.length; i += 64 * 4) {
+        s.add((d[i] >> 4) + ',' + (d[i+1] >> 4) + ',' + (d[i+2] >> 4));
+        sum += d[i] + d[i+1] + d[i+2];
+      }
+      return { colors: s.size, avg: sum / (d.length / 64 / 4 * 3) };
+    }""")
+    assert uniq_icom["colors"] >= 6, f"[{name}] LVGL canvas blank: {uniq_icom}"
+
+    # Switch style -> Daylight Field -> verify canvas becomes bright
+    page.evaluate("() => window.__lvglWasm.setStyle(1)")
+    time.sleep(0.35)
+    avg_day = page.evaluate("""() => {
+      const c = document.getElementById('lvgl-canvas');
+      const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+      let sum = 0, cnt = 0;
+      for (let i = 0; i < d.length; i += 64 * 4) { sum += d[i] + d[i+1] + d[i+2]; cnt += 3; }
+      return sum / cnt;
+    }""")
+    assert avg_day > uniq_icom["avg"] + 80, f"[{name}] Daylight style did not brighten ({avg_day:.1f} vs {uniq_icom['avg']:.1f})"
+
+    # Switch style -> Night Ops -> switch rig to sBitx
+    page.evaluate("() => window.__lvglWasm.setStyle(2)")
+    time.sleep(0.25)
+    assert page.evaluate("() => window.__lvglWasm.getStyle()") == 2
+    page.evaluate("() => window.__lvglWasm.switchRig(true)")
+    time.sleep(0.25)
+    assert page.evaluate("() => window.__lvglWasm.getRigId()") == "sbitx"
+    assert page.evaluate("() => window.__lvglWasm.getFreqHz()") == 14074000
+
+    # Test real pointer click on canvas (no crash, frame counter keeps advancing)
+    f0 = page.evaluate("() => window.__lvglWasm.getFrames()")
+    box = page.locator("#lvgl-canvas").bounding_box()
+    page.mouse.click(box["x"] + box["width"] * 0.25, box["y"] + box["height"] * 0.5)
+    page.wait_for_function("(f) => window.__lvglWasm.getFrames() > f", arg=f0, timeout=8000)
+
+    assert not errors, f"[{name}] errors: {errors}"
+    ctx.close()
+    print(f"  [PASS] {name} (icom_lum={uniq_icom['avg']:.1f}, day_lum={avg_day:.1f})")
+
+
 def main():
     assert (WASM_DIR / "index.html").exists(), f"Missing {WASM_DIR / 'index.html'}"
     server, port = start_server(WASM_DIR)
-    url = f"http://127.0.0.1:{port}/index.html"
+    csp_server = None
     try:
         with sync_playwright() as p:
             browser = launch_browser(p)
             for name, vw, vh in [("desktop_1280x720", 1280, 720), ("phone_landscape_844x390", 844, 390)]:
-                ctx = browser.new_context(viewport={"width": vw, "height": vh})
-                page = ctx.new_page()
-                errors = []
-                page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
-                page.on("pageerror", lambda e: errors.append(str(e)))
+                run_case(browser, f"http://127.0.0.1:{port}/index.html", f"LVGL WASM E2E {name}", vw, vh)
 
-                page.goto(url, wait_until="load")
-                page.wait_for_function("() => window.__lvglWasm && window.__lvglWasm.getFrames() >= 4", timeout=15000)
-
-                assert page.evaluate("() => window.__lvglWasm.getRigId()") == "qmx+"
-                assert page.evaluate("() => window.__lvglWasm.getStyle()") == 0
-
-                # Ensure rendered canvas has vivid non-blank pixels
-                uniq_icom = page.evaluate("""() => {
-                  const c = document.getElementById('lvgl-canvas');
-                  const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
-                  const s = new Set(); let sum = 0;
-                  for (let i = 0; i < d.length; i += 64 * 4) {
-                    s.add((d[i] >> 4) + ',' + (d[i+1] >> 4) + ',' + (d[i+2] >> 4));
-                    sum += d[i] + d[i+1] + d[i+2];
-                  }
-                  return { colors: s.size, avg: sum / (d.length / 64 / 4 * 3) };
-                }""")
-                assert uniq_icom["colors"] >= 6, f"[{name}] WASM canvas blank: {uniq_icom}"
-
-                # Switch style -> Daylight Field -> verify canvas becomes bright
-                page.evaluate("() => window.__lvglWasm.setStyle(1)")
-                time.sleep(0.25)
-                avg_day = page.evaluate("""() => {
-                  const c = document.getElementById('lvgl-canvas');
-                  const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
-                  let sum = 0, cnt = 0;
-                  for (let i = 0; i < d.length; i += 64 * 4) { sum += d[i] + d[i+1] + d[i+2]; cnt += 3; }
-                  return sum / cnt;
-                }""")
-                assert avg_day > uniq_icom["avg"] + 80, f"[{name}] Daylight style did not brighten ({avg_day:.1f} vs {uniq_icom['avg']:.1f})"
-
-                # Switch style -> Night Ops -> back to Icom + switch rig to sBitx
-                page.evaluate("() => window.__lvglWasm.setStyle(2)")
-                time.sleep(0.2)
-                assert page.evaluate("() => window.__lvglWasm.getStyle()") == 2
-                page.evaluate("() => window.__lvglWasm.switchRig(true)")
-                time.sleep(0.2)
-                assert page.evaluate("() => window.__lvglWasm.getRigId()") == "sbitx"
-                assert page.evaluate("() => window.__lvglWasm.getFreqHz()") == 14074000
-
-                # Test real pointer click on canvas (no crash, frame counter keeps advancing)
-                f0 = page.evaluate("() => window.__lvglWasm.getFrames()")
-                box = page.locator("#lvgl-canvas").bounding_box()
-                page.mouse.click(box["x"] + box["width"] * 0.25, box["y"] + box["height"] * 0.5)
-                page.wait_for_function("(f) => window.__lvglWasm.getFrames() > f", arg=f0, timeout=5000)
-
-                assert not errors, f"[{name}] WASM errors: {errors}"
-                ctx.close()
-                print(f"  [PASS] LVGL WASM E2E {name} (icom_lum={uniq_icom['avg']:.1f}, day_lum={avg_day:.1f})")
+            single = WASM_DIR / "sbitx_lvgl_wasm_demo.html"
+            if single.exists():
+                csp_server, csp_port = start_server(WASM_DIR, csp_header="script-src 'unsafe-inline'")
+                run_case(
+                    browser,
+                    f"http://127.0.0.1:{csp_port}/sbitx_lvgl_wasm_demo.html",
+                    "LVGL Single-File Strict-CSP E2E (no wasm-unsafe-eval)",
+                    1280,
+                    720,
+                )
             browser.close()
-        print("LVGL WASM E2E suite: 2/2 viewports passed")
+        print("LVGL WASM & Strict-CSP E2E suite passed")
     finally:
         server.shutdown()
+        if csp_server:
+            csp_server.shutdown()
 
 
 if __name__ == "__main__":

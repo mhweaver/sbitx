@@ -128,7 +128,7 @@ $(WASM_DIR)/sbitx_lvgl_wasm_demo.html: platforms/wasm/main_wasm.c platforms/wasm
 	@mkdir -p $(WASM_DIR)
 	$(EMCC) -O2 $(INC) $(DEFS) \
 		platforms/wasm/main_wasm.c $(UI_SRCS) $(BACKEND_COMMON_SRCS) $(WASM_DIR)/liblvgl_wasm.a \
-		-sSINGLE_FILE=1 \
+		-sWASM=0 -sSINGLE_FILE=1 -sDYNAMIC_EXECUTION=0 \
 		-sEXPORTED_FUNCTIONS=$(WASM_EXPORTS) \
 		-sEXPORTED_RUNTIME_METHODS='["ccall","UTF8ToString","HEAPU8"]' \
 		-sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=33554432 \
