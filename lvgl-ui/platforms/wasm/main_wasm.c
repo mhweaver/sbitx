@@ -176,6 +176,13 @@ EMSCRIPTEN_KEEPALIVE const char *wasm_get_deck_tile_id(int deck_idx, int slot_id
 	return buf;
 }
 
+EMSCRIPTEN_KEEPALIVE int wasm_key_event(int special_key) { return ui_console_handle_key(g_ui, (ui_special_key_t)special_key) ? 1 : 0; }
+EMSCRIPTEN_KEEPALIVE int wasm_text_input(const char *utf8) { return ui_console_handle_text(g_ui, utf8) ? 1 : 0; }
+EMSCRIPTEN_KEEPALIVE void wasm_set_osk_enabled(int on) { ui_console_set_osk_enabled(g_ui, on != 0); }
+EMSCRIPTEN_KEEPALIVE int wasm_get_osk_enabled(void) { return ui_console_get_osk_enabled(g_ui) ? 1 : 0; }
+EMSCRIPTEN_KEEPALIVE int wasm_is_picker_visible(void) { return ui_console_is_picker_visible(g_ui) ? 1 : 0; }
+EMSCRIPTEN_KEEPALIVE int wasm_get_set_scroll_y(void) { return (int)ui_console_get_set_scroll_y(g_ui); }
+
 EMSCRIPTEN_KEEPALIVE const char *wasm_get_rig_id(void) { return ui_console_get_rig_id(g_ui); }
 EMSCRIPTEN_KEEPALIVE int wasm_get_style(void) { return (int)ui_console_get_style(g_ui); }
 EMSCRIPTEN_KEEPALIVE uint32_t wasm_get_freq_hz(void) { return (uint32_t)ui_console_get_freq_hz(g_ui); }

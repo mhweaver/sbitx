@@ -139,23 +139,29 @@ static void check_profile(int32_t w, int32_t h, bool hidpi, const char *label)
 	sbx->ops->get_caps(sbx, &scaps);
 	const ui_tile_def_t *arr[40];
 	int qn = ui_tiles_for_deck(UI_DECK_MAIN | UI_DECK_DSPCW, &qcaps, arr, 40);
-	bool q_has_rf = false, q_has_if = false;
+	bool q_has_rf = false, q_has_if = false, q_has_tx = false, q_has_tune = false, q_has_dash = false;
 	for (int i = 0; i < qn; i++) {
 		if (!strcmp(arr[i]->id, "RF_GAIN")) q_has_rf = true;
 		if (!strcmp(arr[i]->id, "IF")) q_has_if = true;
+		if (!strcmp(arr[i]->id, "TX")) q_has_tx = true;
+		if (!strcmp(arr[i]->id, "TUNE")) q_has_tune = true;
+		if (!strcmp(arr[i]->id, "DASH")) q_has_dash = true;
 	}
-	assert(q_has_rf && !q_has_if);
+	assert(q_has_rf && !q_has_if && q_has_tx && q_has_tune && q_has_dash);
 
 	/* Switch to sBitx -> shows IF/DRIVE/MIC and hides RF_GAIN/QSK/IQ_MODE */
 	ui_console_set_backend(ui, sbx);
 	ui_console_tick(ui, g_tick + 60);
 	int sn = ui_tiles_for_deck(UI_DECK_MAIN | UI_DECK_DSPCW, &scaps, arr, 40);
-	bool s_has_rf = false, s_has_if = false;
+	bool s_has_rf = false, s_has_if = false, s_has_tx = false, s_has_tune = false, s_has_dash = false;
 	for (int i = 0; i < sn; i++) {
 		if (!strcmp(arr[i]->id, "RF_GAIN")) s_has_rf = true;
 		if (!strcmp(arr[i]->id, "IF")) s_has_if = true;
+		if (!strcmp(arr[i]->id, "TX")) s_has_tx = true;
+		if (!strcmp(arr[i]->id, "TUNE")) s_has_tune = true;
+		if (!strcmp(arr[i]->id, "DASH")) s_has_dash = true;
 	}
-	assert(s_has_if && !s_has_rf);
+	assert(s_has_if && !s_has_rf && s_has_tx && s_has_tune && s_has_dash);
 
 	/* MFK focus overlay routing on sBitx: AF default -> IF -> AF */
 	rig_state_t st;
@@ -606,11 +612,93 @@ static void test_pointer_drag_and_drop(bool hidpi, const char *label)
 	assert(!ui_console_is_dragging(ui));
 	assert(ui_console_get_module_side(ui, UI_MOD_LOG) == 1);
 
+	/* 5. Mouse wheel vertical scrolling on SET (without changing VFO freq) */
+	ui_console_open_tab(ui, UI_MOD_SET);
+	pump_ui(ui, 2, 35);
+	uint64_t fq_before_wheel = ui_console_get_freq_hz(ui);
+	assert(ui_console_get_set_scroll_y(ui) == 0);
+	ui_console_handle_wheel(ui, w - 120, h / 2, 240);
+	int32_t sy1 = ui_console_get_set_scroll_y(ui);
+	assert(sy1 > 0);
+	assert(ui_console_get_freq_hz(ui) == fq_before_wheel);
+	ui_console_handle_wheel(ui, w - 120, h / 2, -240);
+	int32_t sy2 = ui_console_get_set_scroll_y(ui);
+	assert(sy2 < sy1);
+	ui_console_handle_wheel(ui, w - 120, h / 2, -600);
+	pump_ui(ui, 2, 35);
+
+	/* 6. Bottom overlay picker bar from top-bar BAND without jumping out of SET */
+	assert(ui_console_top_bar_add(ui, "BAND", 0));
+	pump_ui(ui, 2, 35);
+	assert(ui_console_get_active_tab(ui, false) == UI_MOD_SET);
+	int32_t bx, by, bw, bh;
+	assert(ui_console_get_top_bar_item_rect(ui, 0, &bx, &by, &bw, &bh));
+	g_test_ptr_x = bx + bw / 2; g_test_ptr_y = by + bh / 2;
+	g_test_ptr_down = true; pump_ui(ui, 1, 35);
+	g_test_ptr_down = false; pump_ui(ui, 2, 35);
+	assert(ui_console_is_picker_visible(ui));
+	assert(ui_console_get_active_tab(ui, false) == UI_MOD_SET);
+	int32_t px, py, pw, ph;
+	assert(ui_console_get_picker_rect(ui, &px, &py, &pw, &ph));
+	assert(py >= h - 130);
+	assert(ui_console_handle_key(ui, UI_KEY_ESC));
+	assert(!ui_console_is_picker_visible(ui));
+	assert(ui_console_top_bar_remove(ui, "BAND"));
+	pump_ui(ui, 2, 35);
+
+	/* 7. Scroll-drag starting on a text field suppresses OSK; clean tap opens OSK */
+	int32_t tx_r, ty_r, tw_r, th_r;
+	assert(ui_console_get_ta_rect(ui, 2, &tx_r, &ty_r, &tw_r, &th_r)); /* SET CALLSIGN */
+	int32_t cx = tx_r + tw_r / 2, cy = ty_r + th_r / 2;
+	g_test_ptr_x = cx; g_test_ptr_y = cy; g_test_ptr_down = true;
+	pump_ui(ui, 1, 35);
+	ptr_move_smooth(ui, cx, cy, cx, cy - 65, 6);
+	g_test_ptr_down = false;
+	pump_ui(ui, 3, 35);
+	assert(!ui_console_is_osk_visible(ui));
+	assert(ui_console_get_set_scroll_y(ui) > 0);
+
+	/* Scroll back to top and perform a clean short tap -> OSK opens */
+	ui_console_handle_wheel(ui, w - 120, h / 2, -600);
+	pump_ui(ui, 2, 35);
+	assert(ui_console_get_ta_rect(ui, 2, &tx_r, &ty_r, &tw_r, &th_r));
+	g_test_ptr_x = tx_r + tw_r / 2; g_test_ptr_y = ty_r + th_r / 2;
+	g_test_ptr_down = true; pump_ui(ui, 1, 35);
+	g_test_ptr_down = false; pump_ui(ui, 2, 35);
+	assert(ui_console_is_osk_visible(ui));
+	assert(ui_console_handle_key(ui, UI_KEY_ESC));
+	assert(!ui_console_is_osk_visible(ui));
+
+	/* 8. OSK disable setting + physical keyboard typing in CMD and VFO keypad */
+	ui_console_set_osk_enabled(ui, false);
+	assert(!ui_console_get_osk_enabled(ui));
+	ui_console_open_tab(ui, UI_MOD_CMD);
+	pump_ui(ui, 2, 35);
+	assert(ui_console_get_ta_rect(ui, 0, &tx_r, &ty_r, &tw_r, &th_r));
+	g_test_ptr_x = tx_r + tw_r / 2; g_test_ptr_y = ty_r + th_r / 2;
+	g_test_ptr_down = true; pump_ui(ui, 1, 35);
+	g_test_ptr_down = false; pump_ui(ui, 2, 35);
+	assert(!ui_console_is_osk_visible(ui));
+	assert(ui_console_handle_text(ui, "freq 14090009"));
+	assert(ui_console_handle_key(ui, UI_KEY_BACKSPACE));
+	assert(ui_console_handle_text(ui, "0"));
+	assert(ui_console_handle_key(ui, UI_KEY_ENTER));
+	pump_ui(ui, 2, 35);
+	assert(ui_console_get_freq_hz(ui) == 14090000ULL);
+
+	ui_console_show_keypad(ui, true);
+	assert(ui_console_handle_text(ui, "7.050"));
+	assert(ui_console_handle_key(ui, UI_KEY_ENTER));
+	pump_ui(ui, 2, 35);
+	assert(ui_console_get_freq_hz(ui) == 7050000ULL);
+	ui_console_set_osk_enabled(ui, true);
+	assert(ui_console_get_osk_enabled(ui));
+
 	ui_console_destroy(ui);
 	sbx->ops->destroy(sbx);
 	lv_deinit();
 	free(draw_buf);
-	printf("  [PASS] pointer_drag_and_drop_%s (deck/top/trash/tab)\n", label);
+	printf("  [PASS] pointer_drag_and_drop_%s (deck/top/trash/tab/wheel/picker/osk/kbd)\n", label);
 }
 
 int main(void)

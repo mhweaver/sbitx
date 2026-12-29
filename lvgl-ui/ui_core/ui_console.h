@@ -28,11 +28,24 @@ typedef struct {
 	int min_softkey_h;
 	bool top_bar_has_style_btn;
 	bool focus_overlay_visible;
+	bool picker_overlay_visible;
 	bool dashboard_visible;
 	bool left_dock_open;
 	bool right_dock_open;
 	int active_deck_tile_count;
 } ui_layout_stats_t;
+
+typedef enum {
+	UI_KEY_ENTER = 1,
+	UI_KEY_BACKSPACE,
+	UI_KEY_DELETE,
+	UI_KEY_ESC,
+	UI_KEY_LEFT,
+	UI_KEY_RIGHT,
+	UI_KEY_HOME,
+	UI_KEY_END,
+	UI_KEY_TAB
+} ui_special_key_t;
 
 /* Pluggable Wi-Fi driver API (wired to ESP32-C6 on Tab5; simulated fallback elsewhere) */
 #define UI_WIFI_MAX_APS 16
@@ -91,6 +104,7 @@ int32_t ui_console_get_height(const ui_console_t *ui);
 void ui_console_set_dock_open(ui_console_t *ui, bool is_left, bool open);
 void ui_console_move_active_tab(ui_console_t *ui, bool from_left);
 void ui_console_open_tab(ui_console_t *ui, ui_module_id_t mod);
+ui_module_id_t ui_console_get_active_tab(const ui_console_t *ui, bool is_left);
 void ui_console_set_module_hidden(ui_console_t *ui, ui_module_id_t mod, bool hidden);
 bool ui_console_is_module_hidden(const ui_console_t *ui, ui_module_id_t mod);
 int  ui_console_get_module_side(const ui_console_t *ui, ui_module_id_t mod);
@@ -101,8 +115,18 @@ bool ui_console_top_bar_move(ui_console_t *ui, int from_idx, int to_idx);
 int  ui_console_top_bar_count(const ui_console_t *ui);
 bool ui_console_deck_reorder(ui_console_t *ui, int deck_idx, const char *tile_id, int to_idx);
 void ui_console_reset_layout(ui_console_t *ui);
+
+void ui_console_set_osk_enabled(ui_console_t *ui, bool enabled);
+bool ui_console_get_osk_enabled(const ui_console_t *ui);
 bool ui_console_is_osk_visible(const ui_console_t *ui);
 bool ui_console_verify_osk_no_overlap(ui_console_t *ui, int field_idx);
+bool ui_console_get_ta_rect(const ui_console_t *ui, int field_idx, int32_t *x, int32_t *y, int32_t *w, int32_t *h);
+bool ui_console_handle_text(ui_console_t *ui, const char *utf8);
+bool ui_console_handle_key(ui_console_t *ui, ui_special_key_t key);
+
+bool ui_console_is_picker_visible(const ui_console_t *ui);
+bool ui_console_get_picker_rect(const ui_console_t *ui, int32_t *x, int32_t *y, int32_t *w, int32_t *h);
+int32_t ui_console_get_set_scroll_y(const ui_console_t *ui);
 
 bool ui_console_is_dragging(const ui_console_t *ui);
 bool ui_console_get_drag_ghost_rect(const ui_console_t *ui, int32_t *x, int32_t *y, int32_t *w, int32_t *h);

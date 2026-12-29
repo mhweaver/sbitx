@@ -22,10 +22,13 @@ static const ui_tile_def_t g_tiles[] = {
 	{ "BW",      "BW",      UI_TILE_FOCUS,  UI_DECK_MAIN | UI_DECK_DSPCW, RIG_CAP_BW, 100, 5000, 50, "Hz", NULL, 0 },
 	{ "AF",      "AF",      UI_TILE_FOCUS,  UI_DECK_MAIN, RIG_CAP_AF,        0, 100, 1, "%", NULL, 0 },
 	{ "MUTE",    "MUTE",    UI_TILE_CYCLE,  UI_DECK_MAIN, RIG_CAP_MUTE,      0, 0, 0, "", OPT_ONOFF, 2 },
-	{ "AGC",     "AGC",     UI_TILE_CYCLE,  UI_DECK_MAIN | UI_DECK_DSPCW, RIG_CAP_AGC, 0, 0, 0, "", OPT_AGC, 4 },
+	{ "AGC",     "AGC",     UI_TILE_PICKER, UI_DECK_MAIN | UI_DECK_DSPCW, RIG_CAP_AGC, 0, 0, 0, "", OPT_AGC, 4 },
 	{ "RIT",     "RIT",     UI_TILE_FOCUS,  UI_DECK_MAIN, RIG_CAP_RIT,      -5000, 5000, 10, "Hz", NULL, 0 },
 	{ "SPLIT",   "SPLIT",   UI_TILE_CYCLE,  UI_DECK_MAIN, RIG_CAP_SPLIT,     0, 0, 0, "", OPT_ONOFF, 2 },
 	{ "A/B",     "VFO A/B", UI_TILE_ACTION, UI_DECK_MAIN, RIG_CAP_AB_SWAP,   0, 0, 0, "", NULL, 0 },
+	{ "TX",      "TX",      UI_TILE_ACTION, UI_DECK_MAIN, RIG_CAP_TUNE,      0, 0, 0, "", NULL, 0 },
+	{ "TUNE",    "TUNE",    UI_TILE_ACTION, UI_DECK_MAIN, RIG_CAP_TUNE,      0, 0, 0, "", NULL, 0 },
+	{ "DASH",    "DASH",    UI_TILE_ACTION, UI_DECK_MAIN, RIG_CAP_PAD,       0, 0, 0, "", NULL, 0 },
 
 	/* sBitx-specific */
 	{ "IF",      "IF",      UI_TILE_FOCUS,  UI_DECK_MAIN, RIG_CAP_IF_GAIN,   0, 100, 1, "%", NULL, 0 },
@@ -36,7 +39,7 @@ static const ui_tile_def_t g_tiles[] = {
 
 	/* QMX / QMX+-specific */
 	{ "RF_GAIN", "RF GAIN", UI_TILE_FOCUS,  UI_DECK_MAIN, RIG_CAP_RF_GAIN,   0, 80, 1, "dB", NULL, 0 },
-	{ "ATT",     "ATT",     UI_TILE_CYCLE,  UI_DECK_MAIN, RIG_CAP_ATT,       0, 0, 0, "", OPT_ATT, 3 },
+	{ "ATT",     "ATT",     UI_TILE_PICKER, UI_DECK_MAIN, RIG_CAP_ATT,       0, 0, 0, "", OPT_ATT, 3 },
 	{ "PWR",     "PWR",     UI_TILE_FOCUS,  UI_DECK_MAIN, RIG_CAP_PWR_W,     1, 5, 1, "W", NULL, 0 },
 	{ "QSK",     "QSK",     UI_TILE_CYCLE,  UI_DECK_DSPCW, RIG_CAP_QSK,      0, 0, 0, "", OPT_QSK, 2 },
 	{ "IQ_MODE", "IQ MODE", UI_TILE_CYCLE,  UI_DECK_MAIN | UI_DECK_DSPCW, RIG_CAP_IQ_MODE, 0, 0, 0, "", OPT_ONOFF, 2 },
@@ -120,6 +123,9 @@ void ui_tile_format_value(const ui_tile_def_t *t, const rig_state_t *st, char *o
 	else if (!strcmp(t->id, "AGC"))   snprintf(out, out_sz, "%s", st->agc);
 	else if (!strcmp(t->id, "SPLIT")) snprintf(out, out_sz, "%s", st->split ? "ON" : "OFF");
 	else if (!strcmp(t->id, "A/B"))   snprintf(out, out_sz, "VFO %c", st->vfo_active);
+	else if (!strcmp(t->id, "TX"))    snprintf(out, out_sz, (st->tx && !st->tune) ? "ON AIR" : "RX");
+	else if (!strcmp(t->id, "TUNE"))  snprintf(out, out_sz, st->tune ? "TUNING" : "OFF");
+	else if (!strcmp(t->id, "DASH"))  snprintf(out, out_sz, "VIEW");
 	else if (!strcmp(t->id, "REC"))   snprintf(out, out_sz, "%s", st->rec ? "REC" : "OFF");
 	else if (!strcmp(t->id, "ATT"))   snprintf(out, out_sz, "%ddB", st->att_db);
 	else if (!strcmp(t->id, "QSK"))   snprintf(out, out_sz, "%s", st->qsk_full ? "FULL" : "SEMI");
@@ -146,6 +152,8 @@ bool ui_tile_is_active(const ui_tile_def_t *t, const rig_state_t *st)
 	if (!strcmp(t->id, "AGC"))     return strcmp(st->agc, "OFF") != 0;
 	if (!strcmp(t->id, "RIT"))     return st->rit_on;
 	if (!strcmp(t->id, "SPLIT"))   return st->split;
+	if (!strcmp(t->id, "TX"))      return st->tx && !st->tune;
+	if (!strcmp(t->id, "TUNE"))    return st->tune;
 	if (!strcmp(t->id, "REC"))     return st->rec;
 	if (!strcmp(t->id, "ATT"))     return st->att_db != 0;
 	if (!strcmp(t->id, "QSK"))     return st->qsk_full;

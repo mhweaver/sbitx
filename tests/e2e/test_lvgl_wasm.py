@@ -136,6 +136,17 @@ def run_case(browser, url: str, name: str, vw: int, vh: int):
         tile2_after = page.evaluate("() => window.__lvglWasm.getDeckTileId(0, 2)")
         assert tile2_after == tile0_before, f"[{name}] committed reorder lost {tile0_before} at slot 2 (got {tile2_after})"
 
+        # Test bottom overlay picker bar (click BAND now at slot 2) + Escape key dismissal
+        page.mouse.move(x2, y2)
+        page.mouse.down()
+        time.sleep(0.12)
+        page.mouse.up()
+        time.sleep(0.15)
+        assert page.evaluate("() => window.__lvglWasm.isPickerVisible()") == 1, f"[{name}] picker overlay did not open on BAND click"
+        page.keyboard.press("Escape")
+        time.sleep(0.15)
+        assert page.evaluate("() => window.__lvglWasm.isPickerVisible()") == 0, f"[{name}] Escape did not close picker overlay"
+
     assert not errors, f"[{name}] errors: {errors}"
     ctx.close()
     print(f"  [PASS] {name} (icom_lum={uniq_icom['avg']:.1f}, day_lum={avg_day:.1f})")

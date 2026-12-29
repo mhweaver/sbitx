@@ -167,6 +167,25 @@
         const [x, y] = mapPt(e);
         Module._wasm_wheel_event(x, y, Math.round(e.deltaY));
       }, { passive: false });
+      const specialKeyMap = {
+        Enter: 1, Backspace: 2, Delete: 3, Escape: 4,
+        ArrowLeft: 5, ArrowRight: 6, Home: 7, End: 8, Tab: 9,
+      };
+      window.addEventListener('keydown', (e) => {
+        if (!ready) return;
+        const tag = (e.target && e.target.tagName) ? e.target.tagName.toUpperCase() : '';
+        if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+        const sk = specialKeyMap[e.key];
+        if (sk) {
+          if (Module._wasm_key_event(sk)) e.preventDefault();
+          return;
+        }
+        if (e.key && e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+          if (Module.ccall('wasm_text_input', 'number', ['string'], [e.key])) {
+            e.preventDefault();
+          }
+        }
+      });
       window.__lvglWasm = {
         getRigId: () => Module.UTF8ToString(Module._wasm_get_rig_id()),
         getStyle: () => Module._wasm_get_style(),
@@ -182,6 +201,10 @@
         getDragGhostX: () => Module._wasm_get_drag_ghost_x(),
         getDragGhostY: () => Module._wasm_get_drag_ghost_y(),
         getDeckTileId: (d, s) => Module.UTF8ToString(Module._wasm_get_deck_tile_id(d, s)),
+        setOskEnabled: (on) => Module._wasm_set_osk_enabled(on ? 1 : 0),
+        getOskEnabled: () => Module._wasm_get_osk_enabled(),
+        isPickerVisible: () => Module._wasm_is_picker_visible(),
+        getSetScrollY: () => Module._wasm_get_set_scroll_y(),
       };
     }
   };

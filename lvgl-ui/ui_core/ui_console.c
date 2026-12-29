@@ -197,7 +197,6 @@ struct ui_console {
 	lv_obj_t *digi_ta;
 
 	lv_obj_t *deck_wrap[2];
-	lv_obj_t *deck_picker_bar[2];
 	lv_obj_t *deck_grid[2];
 
 	lv_obj_t *log_wrap;
@@ -235,6 +234,11 @@ struct ui_console {
 	lv_obj_t *focus_tog_btn;
 	lv_obj_t *focus_tog_lbl;
 
+	lv_obj_t *picker_overlay;
+	lv_obj_t *picker_lbl;
+	lv_obj_t *picker_opts_row;
+	lv_obj_t *picker_close_btn;
+
 	lv_obj_t *keypad_overlay;
 	lv_obj_t *keypad_disp;
 
@@ -248,6 +252,10 @@ struct ui_console {
 	lv_obj_t *log_modal_del;
 
 	ui_osk_t *osk;
+	bool osk_enabled;
+	lv_obj_t *focused_ta;
+	lv_obj_t *ta_press_obj;
+	lv_point_t ta_press_pt;
 	osk_bind_t osk_binds[UI_MAX_OSK_BINDS];
 	int osk_bind_count;
 };
@@ -259,6 +267,7 @@ static void refresh_dynamic_labels(ui_console_t *ui);
 static void refresh_wifi_widgets(ui_console_t *ui);
 static void populate_deck(ui_console_t *ui, int deck_idx);
 static void refresh_focus_overlay(ui_console_t *ui);
+static void refresh_picker_overlay(ui_console_t *ui);
 static void refresh_logs(ui_console_t *ui);
 static void refresh_digis(ui_console_t *ui);
 static void draw_swr_sweep(ui_console_t *ui, int draw_count);
@@ -577,9 +586,26 @@ static void set_btn_active_visual(lv_obj_t *btn, uint32_t bg, uint32_t border, u
 	}
 }
 
-/* --- OSK binding management --- */
+/* --- OSK binding & textarea focus management --- */
+static void unfocus_ta(ui_console_t *ui)
+{
+	if (!ui || !ui->focused_ta) return;
+	if (lv_obj_is_valid(ui->focused_ta)) {
+		lv_obj_remove_state(ui->focused_ta, LV_STATE_FOCUSED);
+		lv_obj_set_style_border_color(ui->focused_ta, ui_col(ui->pal->border_bezel), 0);
+		lv_obj_set_style_border_width(ui->focused_ta, 1, 0);
+	}
+	ui->focused_ta = NULL;
+}
+
 static void prune_osk_binds_in(ui_console_t *ui, lv_obj_t *container)
 {
+	if (ui->focused_ta && (!lv_obj_is_valid(ui->focused_ta) || (container && obj_is_inside(container, ui->focused_ta)))) {
+		ui->focused_ta = NULL;
+	}
+	if (ui->ta_press_obj && (!lv_obj_is_valid(ui->ta_press_obj) || (container && obj_is_inside(container, ui->ta_press_obj)))) {
+		ui->ta_press_obj = NULL;
+	}
 	int w = 0;
 	for (int i = 0; i < ui->osk_bind_count; i++) {
 		lv_obj_t *ta = ui->osk_binds[i].ta;
@@ -589,19 +615,59 @@ static void prune_osk_binds_in(ui_console_t *ui, lv_obj_t *container)
 	ui->osk_bind_count = w;
 }
 
-static void on_ta_open_osk(lv_event_t *e)
+static void focus_ta(ui_console_t *ui, lv_obj_t *ta, bool allow_osk)
+{
+	if (!ui || !ta || !lv_obj_is_valid(ta)) return;
+	if (ui->focused_ta && ui->focused_ta != ta) unfocus_ta(ui);
+	ui->focused_ta = ta;
+	lv_obj_add_state(ta, LV_STATE_FOCUSED);
+	lv_obj_set_style_border_color(ta, ui_col(ui->pal->border_focus), 0);
+	lv_obj_set_style_border_width(ta, 2, 0);
+
+	if (ui->picker_tile) { ui->picker_tile = NULL; refresh_picker_overlay(ui); }
+	if (ui->armed_tile) ui_console_disarm_focus(ui);
+
+	if (allow_osk && ui->osk_enabled && ui->osk) {
+		for (int i = 0; i < ui->osk_bind_count; i++) {
+			if (ui->osk_binds[i].ta == ta) {
+				ui_osk_open(ui->osk, ta, ui->osk_binds[i].title,
+				            ui->osk_binds[i].mode, ui->osk_binds[i].keep_open,
+				            ui->osk_binds[i].on_submit, ui);
+				return;
+			}
+		}
+	} else if (ui->osk && ui_osk_is_open(ui->osk)) {
+		ui_osk_close(ui->osk);
+	}
+}
+
+static void on_ta_pressed(lv_event_t *e)
 {
 	ui_console_t *ui = (ui_console_t *)lv_event_get_user_data(e);
-	if (!ui || !ui->osk) return;
+	if (!ui) return;
 	lv_obj_t *ta = (lv_obj_t *)lv_event_get_target(e);
-	for (int i = 0; i < ui->osk_bind_count; i++) {
-		if (ui->osk_binds[i].ta == ta) {
-			ui_osk_open(ui->osk, ta, ui->osk_binds[i].title,
-			            ui->osk_binds[i].mode, ui->osk_binds[i].keep_open,
-			            ui->osk_binds[i].on_submit, ui);
-			return;
-		}
+	ui->ta_press_obj = ta;
+	lv_indev_t *indev = lv_indev_active();
+	if (!indev) indev = ui->ptr_indev;
+	if (indev) lv_indev_get_point(indev, &ui->ta_press_pt);
+}
+
+static void on_ta_short_clicked(lv_event_t *e)
+{
+	ui_console_t *ui = (ui_console_t *)lv_event_get_user_data(e);
+	if (!ui) return;
+	lv_obj_t *ta = (lv_obj_t *)lv_event_get_target(e);
+	lv_indev_t *indev = lv_indev_active();
+	if (!indev) indev = ui->ptr_indev;
+	if (indev) {
+		lv_point_t pt;
+		lv_indev_get_point(indev, &pt);
+		if (ui->ta_press_obj != ta) return;
+		int32_t dist = abs(pt.x - ui->ta_press_pt.x) + abs(pt.y - ui->ta_press_pt.y);
+		if (dist > 12) return;
 	}
+	ui->ta_press_obj = NULL;
+	focus_ta(ui, ta, true);
 }
 
 static void bind_ta_osk(ui_console_t *ui, lv_obj_t *ta, const char *title,
@@ -617,8 +683,8 @@ static void bind_ta_osk(ui_console_t *ui, lv_obj_t *ta, const char *title,
 	b->mode = mode;
 	b->keep_open = keep_open;
 	b->on_submit = on_submit;
-	lv_obj_add_event_cb(ta, on_ta_open_osk, LV_EVENT_CLICKED, ui);
-	lv_obj_add_event_cb(ta, on_ta_open_osk, LV_EVENT_FOCUSED, ui);
+	lv_obj_add_event_cb(ta, on_ta_pressed, LV_EVENT_PRESSED, ui);
+	lv_obj_add_event_cb(ta, on_ta_short_clicked, LV_EVENT_SHORT_CLICKED, ui);
 }
 
 /* --- Submit callbacks --- */
@@ -1176,11 +1242,11 @@ static void on_global_indev(lv_event_t *e)
 
 	if (code == LV_EVENT_PRESSED) {
 		ui->drag_suppress_click = false;
-		if (ui->osk && ui_osk_is_open(ui->osk)) {
-			lv_obj_t *hit = lv_indev_search_obj(ui->screen, &pt);
-			if (!ui_osk_contains_obj(ui->osk, hit) && !obj_is_or_in_textarea(hit)) {
-				ui_osk_close(ui->osk);
-			}
+		lv_obj_t *hit = lv_indev_search_obj(ui->screen, &pt);
+		bool in_osk = (ui->osk && ui_osk_is_open(ui->osk) && ui_osk_contains_obj(ui->osk, hit));
+		if (!in_osk && !obj_is_or_in_textarea(hit)) {
+			if (ui->osk && ui_osk_is_open(ui->osk)) ui_osk_close(ui->osk);
+			unfocus_ta(ui);
 		}
 	} else if (code == LV_EVENT_RELEASED) {
 		if (ui->drag_kind != UI_DRAG_NONE) finish_drag(ui, pt.x, pt.y);
@@ -1233,11 +1299,25 @@ static void activate_tile(ui_console_t *ui, const ui_tile_def_t *t)
 	if (t->kind == UI_TILE_ACTION) {
 		if (!strcmp(t->id, "PAD")) ui_console_show_keypad(ui, true);
 		else if (!strcmp(t->id, "A/B") && ui->backend->ops->vfo_swap) ui->backend->ops->vfo_swap(ui->backend);
+		else if (!strcmp(t->id, "DASH")) {
+			if (ui->left_open || ui->right_open) { ui->left_open = false; ui->right_open = false; }
+			else { ui->left_open = true; ui->right_open = true; }
+			rebuild_layout(ui);
+		} else if (!strcmp(t->id, "TUNE") && ui->backend->ops->ptt_set) {
+			ui->backend->ops->ptt_set(ui->backend, !ui->state.tune, true);
+		} else if (!strcmp(t->id, "TX") && ui->backend->ops->ptt_set) {
+			bool next = !(ui->state.tx && !ui->state.tune);
+			ui->backend->ops->ptt_set(ui->backend, next, false);
+		}
 	} else if (t->kind == UI_TILE_CYCLE) {
 		ui_tile_cycle(t, ui->backend, &ui->state);
 	} else if (t->kind == UI_TILE_PICKER) {
 		ui->picker_tile = (ui->picker_tile == t) ? NULL : t;
-		if (!ui->mod_hidden[UI_MOD_MAIN]) ui_console_open_tab(ui, UI_MOD_MAIN);
+		if (ui->picker_tile) {
+			ui_console_disarm_focus(ui);
+			if (ui->osk && ui_osk_is_open(ui->osk)) ui_osk_close(ui->osk);
+		}
+		refresh_picker_overlay(ui);
 	} else if (t->kind == UI_TILE_FOCUS) {
 		ui_console_arm_tile_by_id(ui, t->id);
 	}
@@ -1347,6 +1427,14 @@ static void on_tile_long_press(lv_event_t *e)
 	start_drag(ui, UI_DRAG_DECK_TILE, btn, t->label, d_idx, -1, t->id, UI_MOD_COUNT);
 }
 
+static void on_picker_close(lv_event_t *e)
+{
+	ui_console_t *ui = (ui_console_t *)lv_event_get_user_data(e);
+	if (!ui) return;
+	ui->picker_tile = NULL;
+	refresh_picker_overlay(ui);
+}
+
 static void on_picker_opt(lv_event_t *e)
 {
 	ui_console_t *ui = (ui_console_t *)lv_event_get_user_data(e);
@@ -1355,6 +1443,7 @@ static void on_picker_opt(lv_event_t *e)
 	if (ui->picker_tile && opt && ui->backend) {
 		ui_tile_set_option(ui->picker_tile, ui->backend, opt);
 		ui->picker_tile = NULL;
+		refresh_picker_overlay(ui);
 		ui->backend->ops->get_state(ui->backend, &ui->state);
 		for (int d = 0; d < 2; d++) populate_deck(ui, d);
 		refresh_dynamic_labels(ui);
@@ -1424,17 +1513,7 @@ static void on_mod_vis_toggle(lv_event_t *e)
 	ui_console_set_module_hidden(ui, mod, !ui->mod_hidden[mod]);
 }
 
-static void on_top_cfg_toggle(lv_event_t *e)
-{
-	ui_console_t *ui = (ui_console_t *)lv_event_get_user_data(e);
-	int idx = (int)(intptr_t)lv_obj_get_user_data((lv_obj_t *)lv_event_get_target(e));
-	if (idx < 0 || idx >= (int)(sizeof(g_default_top_items) / sizeof(g_default_top_items[0]))) return;
-	const char *id = g_default_top_items[idx];
-	bool present = false;
-	for (int i = 0; i < ui->top_item_count; i++) if (!strcmp(ui->top_items[i], id)) { present = true; break; }
-	if (present) ui_console_top_bar_remove(ui, id);
-	else ui_console_top_bar_add(ui, id, ui->top_item_count);
-}
+static void on_osk_toggle(lv_event_t *e) { ui_console_t *ui = (ui_console_t *)lv_event_get_user_data(e); ui_console_set_osk_enabled(ui, !ui->osk_enabled); }
 
 static void on_cmd_send(lv_event_t *e) { submit_cmd_text(lv_event_get_user_data(e), NULL); }
 static void on_digi_send(lv_event_t *e) { submit_digi_text(lv_event_get_user_data(e), NULL); }
@@ -1480,6 +1559,19 @@ static void on_swr_btn(lv_event_t *e)
 
 static void on_keypad_close(lv_event_t *e) { ui_console_show_keypad((ui_console_t *)lv_event_get_user_data(e), false); }
 
+static void keypad_commit(ui_console_t *ui)
+{
+	if (!ui) return;
+	double val = atof(ui->keypad_buf);
+	uint64_t hz = (val > 100.0) ? (uint64_t)(val * 1000.0) : (uint64_t)(val * 1000000.0);
+	if (hz >= 1800000ULL && hz <= 54000000ULL && ui->backend && ui->backend->ops->set_freq) {
+		ui->backend->ops->set_freq(ui->backend, hz);
+		ui->backend->ops->get_state(ui->backend, &ui->state);
+	}
+	ui_console_show_keypad(ui, false);
+	refresh_dynamic_labels(ui);
+}
+
 static void on_keypad_key(lv_event_t *e)
 {
 	ui_console_t *ui = (ui_console_t *)lv_event_get_user_data(e);
@@ -1494,14 +1586,7 @@ static void on_keypad_key(lv_event_t *e)
 	} else if (!strcmp(k, "BS")) {
 		if (n > 0) ui->keypad_buf[n - 1] = '\0';
 	} else if (!strcmp(k, "ENT")) {
-		double val = atof(ui->keypad_buf);
-		uint64_t hz = (val > 100.0) ? (uint64_t)(val * 1000.0) : (uint64_t)(val * 1000000.0);
-		if (hz >= 1800000ULL && hz <= 54000000ULL && ui->backend && ui->backend->ops->set_freq) {
-			ui->backend->ops->set_freq(ui->backend, hz);
-			ui->backend->ops->get_state(ui->backend, &ui->state);
-		}
-		ui_console_show_keypad(ui, false);
-		refresh_dynamic_labels(ui);
+		keypad_commit(ui);
 		return;
 	} else if (n + 1 < sizeof(ui->keypad_buf)) {
 		ui->keypad_buf[n] = k[0];
@@ -1757,6 +1842,8 @@ static void rebuild_set_tab(ui_console_t *ui)
 	            ui->hidpi ? 220 : 158, ui->hidpi ? 72 : 46, ui, ui->hidpi, on_hidpi_toggle, ui);
 	make_hw_btn(dp_row, "MOVE BTNS", ui->show_move_btns ? "ON" : "OFF",
 	            ui->hidpi ? 150 : 112, ui->hidpi ? 72 : 46, ui, ui->show_move_btns, on_move_btns_toggle, ui);
+	make_hw_btn(dp_row, "ON-SCREEN KB", ui->osk_enabled ? "ON" : "OFF",
+	            ui->hidpi ? 176 : 126, ui->hidpi ? 72 : 46, ui, ui->osk_enabled, on_osk_toggle, ui);
 	make_hw_btn(dp_row, "LAYOUT", "DEFAULTS",
 	            ui->hidpi ? 160 : 118, ui->hidpi ? 72 : 46, ui, false, on_reset_layout_btn, ui);
 
@@ -1777,31 +1864,11 @@ static void rebuild_set_tab(ui_console_t *ui)
 		lv_obj_set_user_data(b, (void *)(intptr_t)i);
 	}
 
-	/* 7. Top Bar Shortcuts */
-	lv_obj_t *tb_hdr = lv_label_create(ui->set_wrap);
-	lv_label_set_text(tb_hdr, "TOP BAR SHORTCUTS");
-	lv_obj_set_style_text_font(tb_hdr, ui->met.font_label, 0);
-	lv_obj_set_style_text_color(tb_hdr, ui_col(p->fg_legend), 0);
-
-	lv_obj_t *tb_row = lv_obj_create(ui->set_wrap);
-	lv_obj_set_size(tb_row, LV_PCT(100), LV_SIZE_CONTENT);
-	style_clean_box(tb_row, p->bg_panel, p->border_bezel, 0, 2);
-	lv_obj_set_flex_flow(tb_row, LV_FLEX_FLOW_ROW_WRAP);
-	int n_def = (int)(sizeof(g_default_top_items) / sizeof(g_default_top_items[0]));
-	for (int i = 0; i < n_def; i++) {
-		const char *id = g_default_top_items[i];
-		bool present = false;
-		for (int k = 0; k < ui->top_item_count; k++) if (!strcmp(ui->top_items[k], id)) { present = true; break; }
-		lv_obj_t *b = make_hw_btn(tb_row, NULL, top_item_label(ui, id), ui->hidpi ? 124 : 84,
-		                          ui->hidpi ? 60 : 38, ui, present, on_top_cfg_toggle, ui);
-		lv_obj_set_user_data(b, (void *)(intptr_t)i);
-	}
-
 	lv_obj_t *tip = lv_label_create(ui->set_wrap);
 	lv_obj_set_width(tip, LV_PCT(100));
 	lv_obj_set_style_text_font(tip, ui->met.font_label, 0);
 	lv_obj_set_style_text_color(tip, ui_col(p->fg_legend), 0);
-	lv_label_set_text(tip, "Tip: Long-press any tile, tab, or top-bar button (~0.7s) to lift and drag with live reflow.");
+	lv_label_set_text(tip, "Tip: Long-press any tile (incl. TX/TUNE/DASH), tab, or top-bar button to drag & customize.");
 }
 
 /* --- Module builders --- */
@@ -1912,12 +1979,6 @@ static void build_modules(ui_console_t *ui)
 		style_clean_box(ui->deck_wrap[d], p->bg_panel, p->border_bezel, 0, 3);
 		lv_obj_set_flex_flow(ui->deck_wrap[d], LV_FLEX_FLOW_COLUMN);
 		lv_obj_set_scroll_dir(ui->deck_wrap[d], LV_DIR_VER);
-
-		ui->deck_picker_bar[d] = lv_obj_create(ui->deck_wrap[d]);
-		lv_obj_set_size(ui->deck_picker_bar[d], LV_PCT(100), LV_SIZE_CONTENT);
-		style_clean_box(ui->deck_picker_bar[d], p->bg_dock_hdr, p->border_focus, 1, 4);
-		lv_obj_set_flex_flow(ui->deck_picker_bar[d], LV_FLEX_FLOW_ROW_WRAP);
-		lv_obj_add_flag(ui->deck_picker_bar[d], LV_OBJ_FLAG_HIDDEN);
 
 		ui->deck_grid[d] = lv_obj_create(ui->deck_wrap[d]);
 		lv_obj_set_size(ui->deck_grid[d], LV_PCT(100), LV_SIZE_CONTENT);
@@ -2065,7 +2126,6 @@ static void populate_deck(ui_console_t *ui, int deck_idx)
 {
 	if (!ui || deck_idx < 0 || deck_idx >= 2 || !ui->deck_grid[deck_idx]) return;
 	lv_obj_clean(ui->deck_grid[deck_idx]);
-	lv_obj_clean(ui->deck_picker_bar[deck_idx]);
 
 	uint8_t bit = (deck_idx == 0) ? UI_DECK_MAIN : UI_DECK_DSPCW;
 	const ui_tile_def_t *tiles[UI_MAX_DECK_TILES];
@@ -2076,25 +2136,6 @@ static void populate_deck(ui_console_t *ui, int deck_idx)
 	}
 	if (deck_idx == 0) ui->active_deck_tiles = n;
 
-	if (ui->picker_tile && (ui->picker_tile->deck_mask & bit)) {
-		lv_obj_clear_flag(ui->deck_picker_bar[deck_idx], LV_OBJ_FLAG_HIDDEN);
-		for (int i = 0; i < ui->picker_tile->option_count; i++) {
-			const char *opt = ui->picker_tile->options[i];
-			lv_obj_t *ob = lv_button_create(ui->deck_picker_bar[deck_idx]);
-			lv_obj_set_size(ob, LV_SIZE_CONTENT, ui->met.picker_btn_h);
-			style_clean_box(ob, ui->pal->bg_softkey_active, ui->pal->border_focus, 1, ui->hidpi ? 12 : 6);
-			lv_obj_t *ol = lv_label_create(ob);
-			lv_label_set_text(ol, opt);
-			lv_obj_set_style_text_font(ol, ui->hidpi ? ui->met.font_value : ui->met.font_small, 0);
-			lv_obj_set_style_text_color(ol, ui_col(0xFFFFFFu), 0);
-			lv_obj_center(ol);
-			lv_obj_set_user_data(ob, (void *)opt);
-			lv_obj_add_event_cb(ob, on_picker_opt, LV_EVENT_CLICKED, ui);
-		}
-	} else {
-		lv_obj_add_flag(ui->deck_picker_bar[deck_idx], LV_OBJ_FLAG_HIDDEN);
-	}
-
 	int32_t tile_w = ui->met.tile_w;
 	int32_t tile_h = ui->met.tile_min_h;
 	if (ui->min_tile_h_observed == 0 || tile_h < ui->min_tile_h_observed) ui->min_tile_h_observed = tile_h;
@@ -2103,9 +2144,15 @@ static void populate_deck(ui_console_t *ui, int deck_idx)
 		const ui_tile_def_t *t = tiles[i];
 		char val[32];
 		ui_tile_format_value(t, &ui->state, val, sizeof(val));
-		bool act = ui_tile_is_active(t, &ui->state) || (ui->armed_tile == t);
+		bool is_dash = !strcmp(t->id, "DASH") && (!ui->left_open && !ui->right_open);
+		bool act = ui_tile_is_active(t, &ui->state) || (ui->armed_tile == t) || (ui->picker_tile == t) || is_dash;
 		lv_obj_t *btn = make_hw_btn(ui->deck_grid[deck_idx], t->label, val,
 		                            tile_w, tile_h, ui, act, on_tile_click, ui);
+		if (!strcmp(t->id, "TX") && ui->state.tx && !ui->state.tune) {
+			set_btn_active_visual(btn, ui->pal->tx_bg, ui->pal->border_focus, 0xFFFFFFu, 0xFFFFFFu);
+		} else if (!strcmp(t->id, "TUNE") && ui->state.tune) {
+			set_btn_active_visual(btn, ui->pal->tune_bg, ui->pal->border_focus, 0xFFFFFFu, 0xFFFFFFu);
+		}
 		lv_obj_set_user_data(btn, (void *)t);
 		lv_obj_add_event_cb(btn, on_tile_long_press, LV_EVENT_LONG_PRESSED, ui);
 	}
@@ -2284,6 +2331,51 @@ static void refresh_focus_overlay(ui_console_t *ui)
 	}
 }
 
+static void refresh_picker_overlay(ui_console_t *ui)
+{
+	if (!ui || !ui->picker_overlay || !ui->picker_opts_row) return;
+	if (!ui->picker_tile) {
+		lv_obj_add_flag(ui->picker_overlay, LV_OBJ_FLAG_HIDDEN);
+		return;
+	}
+	const ui_tile_def_t *t = ui->picker_tile;
+	lv_obj_clear_flag(ui->picker_overlay, LV_OBJ_FLAG_HIDDEN);
+	lv_obj_move_foreground(ui->picker_overlay);
+	lv_label_set_text(ui->picker_lbl, t->label);
+	lv_obj_clean(ui->picker_opts_row);
+
+	char cur_val[32];
+	ui_tile_format_value(t, &ui->state, cur_val, sizeof(cur_val));
+
+	int32_t ob_h = ui->met.focus_h - 16;
+	int32_t ob_min_w = ui->hidpi ? 92 : 60;
+	for (int i = 0; i < t->option_count; i++) {
+		const char *opt = t->options[i];
+		char disp[24];
+		if (!strcmp(t->id, "STEP")) {
+			int s = atoi(opt);
+			if (s >= 1000) snprintf(disp, sizeof(disp), "%dk", s / 1000);
+			else snprintf(disp, sizeof(disp), "%dHz", s);
+		} else {
+			snprintf(disp, sizeof(disp), "%s", opt);
+		}
+		bool active = (!strcmp(opt, cur_val) || !strcmp(disp, cur_val));
+		lv_obj_t *ob = lv_button_create(ui->picker_opts_row);
+		lv_obj_set_size(ob, LV_SIZE_CONTENT, ob_h);
+		lv_obj_set_style_min_width(ob, ob_min_w, 0);
+		style_clean_box(ob, active ? ui->pal->bg_softkey_active : ui->pal->bg_softkey,
+		                active ? ui->pal->border_focus : ui->pal->border_softkey, active ? 2 : 1, 0);
+		lv_obj_set_style_pad_hor(ob, ui->hidpi ? 14 : 10, 0);
+		lv_obj_t *ol = lv_label_create(ob);
+		lv_label_set_text(ol, disp);
+		lv_obj_set_style_text_font(ol, ui->hidpi ? ui->met.font_value : ui->met.font_small, 0);
+		lv_obj_set_style_text_color(ol, ui_col(active ? 0xFFFFFFu : ui->pal->fg_primary), 0);
+		lv_obj_center(ol);
+		lv_obj_set_user_data(ob, (void *)opt);
+		lv_obj_add_event_cb(ob, on_picker_opt, LV_EVENT_CLICKED, ui);
+	}
+}
+
 static void refresh_dynamic_labels(ui_console_t *ui)
 {
 	if (!ui) return;
@@ -2336,7 +2428,7 @@ static void refresh_dynamic_labels(ui_console_t *ui)
 		else if (!strcmp(id, "TUNE")) { if (ui->state.tune) { bg = p->tune_bg; bd = p->border_focus; led = 0xFFFFFFu; fg = 0xFFFFFFu; } }
 		else {
 			const ui_tile_def_t *t = ui_tiles_find(resolve_top_item_tile_id(ui, id));
-			if (t) act = ui_tile_is_active(t, &ui->state) || (ui->armed_tile == t);
+			if (t) act = ui_tile_is_active(t, &ui->state) || (ui->armed_tile == t) || (ui->picker_tile == t);
 		}
 		if (act) { bg = p->bg_softkey_active; bd = p->border_focus; led = p->led_active; fg = 0xFFFFFFu; }
 		set_btn_active_visual(b, bg, bd, led, fg);
@@ -2681,6 +2773,12 @@ static void build_chrome(ui_console_t *ui)
 	ui->ext_swr_canvas = NULL;
 	ui->ext_diag_lbl = NULL;
 	ui->focus_overlay = NULL;
+	ui->picker_overlay = NULL;
+	ui->picker_lbl = NULL;
+	ui->picker_opts_row = NULL;
+	ui->picker_close_btn = NULL;
+	ui->focused_ta = NULL;
+	ui->ta_press_obj = NULL;
 	ui->keypad_overlay = NULL;
 	ui->log_modal = NULL;
 	ui->drag_ghost = NULL;
@@ -2872,6 +2970,41 @@ static void build_chrome(ui_console_t *ui)
 	lv_obj_center(xl);
 	lv_obj_add_event_cb(xb, on_focus_close, LV_EVENT_CLICKED, ui);
 
+	/* Contextual Bottom Overlay Option-Picker Bar (BAND, MODE, STEP, AGC, ATT) */
+	ui->picker_overlay = lv_obj_create(ui->screen);
+	lv_obj_set_pos(ui->picker_overlay, 12, ui->h - ui->met.focus_h - 8);
+	lv_obj_set_size(ui->picker_overlay, ui->w - 24, ui->met.focus_h);
+	style_clean_box(ui->picker_overlay, ui->pal->bg_dock_hdr, ui->pal->border_focus, 2, 6);
+	lv_obj_set_flex_flow(ui->picker_overlay, LV_FLEX_FLOW_ROW);
+	lv_obj_set_flex_align(ui->picker_overlay, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+	lv_obj_set_style_pad_gap(ui->picker_overlay, ui->hidpi ? 10 : 6, 0);
+	lv_obj_clear_flag(ui->picker_overlay, LV_OBJ_FLAG_SCROLLABLE);
+	lv_obj_add_flag(ui->picker_overlay, LV_OBJ_FLAG_HIDDEN | LV_OBJ_FLAG_FLOATING);
+
+	ui->picker_lbl = lv_label_create(ui->picker_overlay);
+	lv_obj_set_style_text_font(ui->picker_lbl, ui->met.font_value, 0);
+	lv_obj_set_style_text_color(ui->picker_lbl, ui_col(ui->pal->led_active), 0);
+	lv_label_set_text(ui->picker_lbl, "BAND");
+
+	ui->picker_opts_row = lv_obj_create(ui->picker_overlay);
+	lv_obj_set_height(ui->picker_opts_row, fbtn_h + 4);
+	lv_obj_set_flex_grow(ui->picker_opts_row, 1);
+	style_clean_box(ui->picker_opts_row, ui->pal->bg_dock_hdr, ui->pal->bg_dock_hdr, 0, 0);
+	lv_obj_set_flex_flow(ui->picker_opts_row, LV_FLEX_FLOW_ROW);
+	lv_obj_set_flex_align(ui->picker_opts_row, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+	lv_obj_set_style_pad_gap(ui->picker_opts_row, ui->hidpi ? 8 : 5, 0);
+	lv_obj_set_scroll_dir(ui->picker_opts_row, LV_DIR_HOR);
+
+	ui->picker_close_btn = lv_button_create(ui->picker_overlay);
+	lv_obj_set_size(ui->picker_close_btn, ui->hidpi ? 104 : 66, fbtn_h);
+	style_clean_box(ui->picker_close_btn, ui->pal->tx_bg, ui->pal->border_softkey, 1, 0);
+	lv_obj_t *pl = lv_label_create(ui->picker_close_btn);
+	lv_label_set_text(pl, "DONE");
+	lv_obj_set_style_text_font(pl, ui->hidpi ? ui->met.font_small : ui->met.font_label, 0);
+	lv_obj_set_style_text_color(pl, ui_col(0xFFFFFFu), 0);
+	lv_obj_center(pl);
+	lv_obj_add_event_cb(ui->picker_close_btn, on_picker_close, LV_EVENT_CLICKED, ui);
+
 	/* Direct Frequency Keypad Overlay */
 	ui->keypad_overlay = lv_obj_create(ui->screen);
 	lv_obj_set_size(ui->keypad_overlay, ui->hidpi ? 430 : 272, ui->hidpi ? 490 : 316);
@@ -2965,6 +3098,7 @@ static void build_chrome(ui_console_t *ui)
 
 	rebuild_layout(ui);
 	refresh_focus_overlay(ui);
+	refresh_picker_overlay(ui);
 }
 
 /* --- Public API --- */
@@ -2982,6 +3116,7 @@ ui_console_t *ui_console_create(lv_obj_t *screen, rig_backend_t *backend,
 	ui->h = hidpi ? UI_TAB5_HEIGHT : height;
 	ui->hidpi = hidpi;
 	ui->style_id = initial_style;
+	ui->osk_enabled = true;
 	ui->selected_log_id = -1;
 	ui->modal_log_id = -1;
 	snprintf(ui->sim_wifi_st.message, sizeof(ui->sim_wifi_st.message), "Ready (simulated)");
@@ -3300,6 +3435,7 @@ void ui_console_arm_tile_by_id(ui_console_t *ui, const char *tile_id)
 	const ui_tile_def_t *t = ui_tiles_find(tile_id);
 	if (!t || t->kind != UI_TILE_FOCUS) return;
 	if (ui->armed_tile == t) { ui_console_disarm_focus(ui); return; }
+	if (ui->picker_tile) { ui->picker_tile = NULL; refresh_picker_overlay(ui); }
 	ui->armed_tile = t;
 	if (ui->backend && ui->backend->ops->set_mfk_target) ui->backend->ops->set_mfk_target(ui->backend, t->id);
 	refresh_focus_overlay(ui);
@@ -3320,6 +3456,8 @@ void ui_console_show_keypad(ui_console_t *ui, bool show)
 	ui->keypad_open = show;
 	if (show) {
 		if (ui->osk && ui_osk_is_open(ui->osk)) ui_osk_close(ui->osk);
+		if (ui->picker_tile) { ui->picker_tile = NULL; refresh_picker_overlay(ui); }
+		unfocus_ta(ui);
 		ui->keypad_buf[0] = '\0';
 		lv_label_set_text(ui->keypad_disp, "Enter kHz / MHz");
 		lv_obj_clear_flag(ui->keypad_overlay, LV_OBJ_FLAG_HIDDEN);
@@ -3385,6 +3523,7 @@ void ui_console_tick(ui_console_t *ui, uint64_t now_ms)
 		ui->last_state_ver = ui->state.state_version;
 		refresh_dynamic_labels(ui);
 		refresh_focus_overlay(ui);
+		if (ui->picker_tile) refresh_picker_overlay(ui);
 		for (int d = 0; d < 2; d++) {
 			if (is_module_visible(ui, (ui_module_id_t)(UI_MOD_MAIN + d))) populate_deck(ui, d);
 		}
@@ -3429,6 +3568,34 @@ void ui_console_handle_wheel(ui_console_t *ui, int32_t x, int32_t y, int32_t del
 			ui->backend->ops->get_state(ui->backend, &ui->state);
 			refresh_dynamic_labels(ui);
 		}
+		return;
+	}
+
+	/* Otherwise vertically scroll the nearest scrollable container under the cursor */
+	int32_t step = (delta_y * 48) / 120;
+	if (step == 0) step = (delta_y > 0) ? 8 : -8;
+	if (step > 180) step = 180;
+	if (step < -180) step = -180;
+
+	lv_point_t pt = { x, y };
+	lv_obj_t *cur = lv_indev_search_obj(ui->screen, &pt);
+	while (cur && cur != ui->screen) {
+		if (lv_obj_has_flag(cur, LV_OBJ_FLAG_SCROLLABLE) &&
+		    (lv_obj_get_scroll_dir(cur) & LV_DIR_VER)) {
+			int32_t sb = lv_obj_get_scroll_bottom(cur);
+			int32_t st = lv_obj_get_scroll_top(cur);
+			if (step > 0 && sb > 0) {
+				int32_t dy = (step > sb) ? sb : step;
+				lv_obj_scroll_by(cur, 0, -dy, LV_ANIM_OFF);
+				return;
+			}
+			if (step < 0 && st > 0) {
+				int32_t up = (-step > st) ? st : -step;
+				lv_obj_scroll_by(cur, 0, up, LV_ANIM_OFF);
+				return;
+			}
+		}
+		cur = lv_obj_get_parent(cur);
 	}
 }
 
@@ -3442,6 +3609,7 @@ void ui_console_get_layout_stats(const ui_console_t *ui, ui_layout_stats_t *out)
 	out->right_dock_open = ui->right_open;
 	out->dashboard_visible = !lv_obj_has_flag(ui->dashboard, LV_OBJ_FLAG_HIDDEN);
 	out->focus_overlay_visible = !lv_obj_has_flag(ui->focus_overlay, LV_OBJ_FLAG_HIDDEN);
+	out->picker_overlay_visible = ui->picker_overlay && !lv_obj_has_flag(ui->picker_overlay, LV_OBJ_FLAG_HIDDEN);
 	out->min_softkey_h = (int)ui->min_tile_h_observed;
 	out->active_deck_tile_count = ui->active_deck_tiles;
 
@@ -3555,6 +3723,149 @@ bool ui_console_get_tab_rect(const ui_console_t *ui, ui_module_id_t mod, int32_t
 				return get_obj_rect(ui, ch, x, y, w, h);
 			}
 		}
+	}
+	return false;
+}
+
+ui_module_id_t ui_console_get_active_tab(const ui_console_t *ui, bool is_left)
+{
+	if (!ui) return UI_MOD_PAN;
+	return is_left ? ui->left_active : ui->right_active;
+}
+
+void ui_console_set_osk_enabled(ui_console_t *ui, bool enabled)
+{
+	if (!ui) return;
+	ui->osk_enabled = enabled;
+	if (!enabled && ui->osk && ui_osk_is_open(ui->osk)) {
+		ui_osk_close(ui->osk);
+	}
+	ui->dirty_set = true;
+}
+
+bool ui_console_get_osk_enabled(const ui_console_t *ui)
+{
+	return ui ? ui->osk_enabled : false;
+}
+
+bool ui_console_is_picker_visible(const ui_console_t *ui)
+{
+	return ui && ui->picker_overlay && !lv_obj_has_flag(ui->picker_overlay, LV_OBJ_FLAG_HIDDEN);
+}
+
+bool ui_console_get_picker_rect(const ui_console_t *ui, int32_t *x, int32_t *y, int32_t *w, int32_t *h)
+{
+	if (!ui || !ui_console_is_picker_visible(ui)) return false;
+	return get_obj_rect(ui, ui->picker_overlay, x, y, w, h);
+}
+
+int32_t ui_console_get_set_scroll_y(const ui_console_t *ui)
+{
+	if (!ui || !ui->set_wrap || !lv_obj_is_valid(ui->set_wrap)) return 0;
+	lv_obj_update_layout(ui->screen);
+	return lv_obj_get_scroll_y(ui->set_wrap);
+}
+
+bool ui_console_get_ta_rect(const ui_console_t *ui, int field_idx, int32_t *x, int32_t *y, int32_t *w, int32_t *h)
+{
+	if (!ui) return false;
+	lv_obj_t *ta = NULL;
+	if (field_idx == 0) ta = ui->cmd_ta;
+	else if (field_idx == 1) ta = ui->digi_ta;
+	else if (field_idx == 2) ta = ui->st_ta_call;
+	else if (field_idx == 3) ta = ui->wifi_ta_pass;
+	else return false;
+	return get_obj_rect(ui, ta, x, y, w, h);
+}
+
+bool ui_console_handle_text(ui_console_t *ui, const char *utf8)
+{
+	if (!ui || !utf8 || !utf8[0]) return false;
+
+	if (ui->keypad_open) {
+		bool handled = false;
+		for (const char *p = utf8; *p; p++) {
+			char c = *p;
+			if ((c >= '0' && c <= '9') || c == '.') {
+				size_t n = strlen(ui->keypad_buf);
+				if (n + 1 < sizeof(ui->keypad_buf)) {
+					ui->keypad_buf[n] = c;
+					ui->keypad_buf[n + 1] = '\0';
+				}
+				handled = true;
+			}
+		}
+		if (handled && ui->keypad_disp) {
+			lv_label_set_text(ui->keypad_disp, ui->keypad_buf[0] ? ui->keypad_buf : "Enter kHz / MHz");
+		}
+		return handled;
+	}
+
+	if (ui->focused_ta && lv_obj_is_valid(ui->focused_ta) &&
+	    !lv_obj_has_flag(ui->focused_ta, LV_OBJ_FLAG_HIDDEN)) {
+		lv_textarea_add_text(ui->focused_ta, utf8);
+		return true;
+	}
+	return false;
+}
+
+bool ui_console_handle_key(ui_console_t *ui, ui_special_key_t key)
+{
+	if (!ui) return false;
+
+	if (ui->keypad_open) {
+		if (key == UI_KEY_ENTER) { keypad_commit(ui); return true; }
+		if (key == UI_KEY_ESC) { ui_console_show_keypad(ui, false); return true; }
+		if (key == UI_KEY_BACKSPACE) {
+			size_t n = strlen(ui->keypad_buf);
+			if (n > 0) ui->keypad_buf[n - 1] = '\0';
+			if (ui->keypad_disp)
+				lv_label_set_text(ui->keypad_disp, ui->keypad_buf[0] ? ui->keypad_buf : "Enter kHz / MHz");
+			return true;
+		}
+		return false;
+	}
+
+	if (ui->focused_ta && lv_obj_is_valid(ui->focused_ta) &&
+	    !lv_obj_has_flag(ui->focused_ta, LV_OBJ_FLAG_HIDDEN)) {
+		lv_obj_t *ta = ui->focused_ta;
+		switch (key) {
+		case UI_KEY_BACKSPACE: lv_textarea_delete_char(ta); return true;
+		case UI_KEY_DELETE:    lv_textarea_delete_char_forward(ta); return true;
+		case UI_KEY_LEFT:      lv_textarea_cursor_left(ta); return true;
+		case UI_KEY_RIGHT:     lv_textarea_cursor_right(ta); return true;
+		case UI_KEY_HOME:      lv_textarea_set_cursor_pos(ta, 0); return true;
+		case UI_KEY_END:       lv_textarea_set_cursor_pos(ta, LV_TEXTAREA_CURSOR_LAST); return true;
+		case UI_KEY_ESC:
+			if (ui->osk && ui_osk_is_open(ui->osk)) ui_osk_close(ui->osk);
+			unfocus_ta(ui);
+			return true;
+		case UI_KEY_ENTER: {
+			ui_osk_submit_cb_t cb = NULL;
+			bool keep = false;
+			for (int i = 0; i < ui->osk_bind_count; i++) {
+				if (ui->osk_binds[i].ta == ta) {
+					cb = ui->osk_binds[i].on_submit;
+					keep = ui->osk_binds[i].keep_open;
+					break;
+				}
+			}
+			if (cb) cb(ui, ta);
+			if (!keep) {
+				if (ui->osk && ui_osk_is_open(ui->osk)) ui_osk_close(ui->osk);
+				unfocus_ta(ui);
+			}
+			return true;
+		}
+		case UI_KEY_TAB:
+			return false;
+		}
+	}
+
+	if (key == UI_KEY_ESC) {
+		if (ui->picker_tile) { ui->picker_tile = NULL; refresh_picker_overlay(ui); return true; }
+		if (ui->armed_tile) { ui_console_disarm_focus(ui); return true; }
+		if (ui->log_modal && !lv_obj_has_flag(ui->log_modal, LV_OBJ_FLAG_HIDDEN)) { close_log_modal(ui); return true; }
 	}
 	return false;
 }

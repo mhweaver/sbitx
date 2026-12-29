@@ -236,6 +236,7 @@ int main(int argc, char **argv)
 	ui_console_t *ui = ui_console_create(lv_screen_active(), be, g_w, g_h, hidpi, style);
 	ui_console_set_hidpi_cb(ui, sdl_hidpi_cb, &hidpi_ctx);
 
+	SDL_StartTextInput();
 	bool running = true;
 	uint64_t t0 = now_mono_ms();
 	while (running) {
@@ -246,9 +247,25 @@ int main(int argc, char **argv)
 			else if (ev.type == SDL_MOUSEBUTTONDOWN && ev.button.button == SDL_BUTTON_LEFT) { g_mouse_down = true; g_mouse_x = ev.button.x; g_mouse_y = ev.button.y; }
 			else if (ev.type == SDL_MOUSEBUTTONUP && ev.button.button == SDL_BUTTON_LEFT) { g_mouse_down = false; }
 			else if (ev.type == SDL_MOUSEWHEEL) { g_wheel_dy += ev.wheel.y; }
+			else if (ev.type == SDL_TEXTINPUT) { ui_console_handle_text(ui, ev.text.text); }
+			else if (ev.type == SDL_KEYDOWN) {
+				switch (ev.key.keysym.sym) {
+				case SDLK_RETURN:
+				case SDLK_KP_ENTER: ui_console_handle_key(ui, UI_KEY_ENTER); break;
+				case SDLK_BACKSPACE: ui_console_handle_key(ui, UI_KEY_BACKSPACE); break;
+				case SDLK_DELETE:    ui_console_handle_key(ui, UI_KEY_DELETE); break;
+				case SDLK_ESCAPE:    ui_console_handle_key(ui, UI_KEY_ESC); break;
+				case SDLK_LEFT:      ui_console_handle_key(ui, UI_KEY_LEFT); break;
+				case SDLK_RIGHT:     ui_console_handle_key(ui, UI_KEY_RIGHT); break;
+				case SDLK_HOME:      ui_console_handle_key(ui, UI_KEY_HOME); break;
+				case SDLK_END:       ui_console_handle_key(ui, UI_KEY_END); break;
+				case SDLK_TAB:       ui_console_handle_key(ui, UI_KEY_TAB); break;
+				default: break;
+				}
+			}
 		}
 		if (g_wheel_dy != 0) {
-			ui_console_handle_wheel(ui, g_mouse_x, g_mouse_y, -g_wheel_dy);
+			ui_console_handle_wheel(ui, g_mouse_x, g_mouse_y, -g_wheel_dy * 120);
 			g_wheel_dy = 0;
 		}
 		g_tick_ms = (uint32_t)(now_mono_ms() - t0);
