@@ -175,6 +175,10 @@ struct ui_console {
 	/* Body & docks */
 	lv_obj_t *body;
 	lv_obj_t *dock_left;
+	lv_obj_t *dock_splitter;
+	lv_obj_t *dock_splitter_grip;
+	float dock_split;
+	bool dock_splitting;
 	lv_obj_t *tabs_left;
 	lv_obj_t *cont_left;
 	lv_obj_t *dock_right;
@@ -396,6 +400,36 @@ static void expand_station_macros(const rig_state_t *st, const char *in, char *o
 	out[w] = '\0';
 }
 
+static void apply_btn_press_style(lv_obj_t *btn, uint32_t bg)
+{
+	if (!btn) return;
+	uint32_t r = (bg >> 16) & 0xFFu;
+	uint32_t g = (bg >> 8) & 0xFFu;
+	uint32_t b = bg & 0xFFu;
+	uint32_t lum = (r * 299u + g * 587u + b * 114u) / 1000u;
+	lv_color_t press_bg = (lum > 155u) ? lv_color_darken(ui_col(bg), LV_OPA_20)
+	                                   : lv_color_lighten(ui_col(bg), LV_OPA_30);
+	uint32_t press_bd = (lum > 155u) ? 0x0B5ED7u : 0xFFFFFFu;
+	lv_obj_set_style_bg_color(btn, press_bg, LV_STATE_PRESSED);
+	lv_obj_set_style_bg_opa(btn, LV_OPA_COVER, LV_STATE_PRESSED);
+	lv_obj_set_style_border_color(btn, ui_col(press_bd), LV_STATE_PRESSED);
+	lv_obj_set_style_border_width(btn, 2, LV_STATE_PRESSED);
+	lv_obj_set_style_translate_y(btn, 1, LV_STATE_PRESSED);
+}
+
+static int32_t save_scroll_y(lv_obj_t *o)
+{
+	return (o && lv_obj_is_valid(o)) ? lv_obj_get_scroll_y(o) : 0;
+}
+
+static void restore_scroll_y(lv_obj_t *o, int32_t sy)
+{
+	if (sy > 0 && o && lv_obj_is_valid(o)) {
+		lv_obj_update_layout(o);
+		lv_obj_scroll_to_y(o, sy, LV_ANIM_OFF);
+	}
+}
+
 static void style_clean_box(lv_obj_t *o, uint32_t bg, uint32_t border, int32_t bw, int32_t pad)
 {
 	lv_obj_set_style_bg_color(o, ui_col(bg), 0);
@@ -406,6 +440,7 @@ static void style_clean_box(lv_obj_t *o, uint32_t bg, uint32_t border, int32_t b
 	lv_obj_set_style_pad_all(o, pad, 0);
 	lv_obj_set_style_pad_gap(o, 2, 0);
 	lv_obj_set_style_shadow_width(o, 0, 0);
+	if (lv_obj_check_type(o, &lv_button_class)) apply_btn_press_style(o, bg);
 }
 
 static void style_textarea(lv_obj_t *ta, const ui_console_t *ui, int32_t h)
@@ -541,6 +576,7 @@ static void reset_default_layout_state(ui_console_t *ui)
 	ui->left_active = UI_MOD_PAN;
 	ui->right_active = UI_MOD_MAIN;
 	ui->show_move_btns = false;
+	ui->dock_split = ui->hidpi ? 0.50f : 0.56f;
 
 	for (int i = 0; i < UI_MOD_COUNT; i++) {
 		ui->mod_order[i] = g_default_mod_order[i];
@@ -578,6 +614,7 @@ static void set_btn_active_visual(lv_obj_t *btn, uint32_t bg, uint32_t border, u
 	if (!btn) return;
 	lv_obj_set_style_bg_color(btn, ui_col(bg), 0);
 	lv_obj_set_style_border_color(btn, ui_col(border), 0);
+	apply_btn_press_style(btn, bg);
 	uint32_t nc = lv_obj_get_child_count(btn);
 	for (uint32_t i = 0; i < nc; i++) {
 		lv_obj_t *ch = lv_obj_get_child(btn, i);
@@ -1625,6 +1662,7 @@ static void refresh_wifi_widgets(ui_console_t *ui)
 		                            ui_col(st.connected ? ui->pal->led_active : ui->pal->fg_legend), 0);
 	}
 	if (ui->wifi_ap_list) {
+		int32_t sy = save_scroll_y(ui->wifi_ap_list);
 		lv_obj_clean(ui->wifi_ap_list);
 		if (ui->wifi_ap_count == 0) {
 			lv_obj_t *l = lv_label_create(ui->wifi_ap_list);
@@ -1648,6 +1686,7 @@ static void refresh_wifi_widgets(ui_console_t *ui)
 				lv_obj_add_event_cb(b, on_wifi_ap_pick, LV_EVENT_CLICKED, ui);
 			}
 		}
+		restore_scroll_y(ui->wifi_ap_list, sy);
 	}
 }
 
@@ -1678,6 +1717,7 @@ static lv_obj_t *make_labeled_ta_row(lv_obj_t *parent, const char *label, const 
 static void rebuild_set_tab(ui_console_t *ui)
 {
 	if (!ui || !ui->set_wrap) return;
+	int32_t saved_set_sy = save_scroll_y(ui->set_wrap);
 	const ui_palette_t *p = ui->pal;
 	if (ui->osk && ui_osk_is_open(ui->osk) && ui_osk_active_ta(ui->osk) &&
 	    obj_is_inside(ui->set_wrap, ui_osk_active_ta(ui->osk))) {
@@ -1869,6 +1909,7 @@ static void rebuild_set_tab(ui_console_t *ui)
 	lv_obj_set_style_text_font(tip, ui->met.font_label, 0);
 	lv_obj_set_style_text_color(tip, ui_col(p->fg_legend), 0);
 	lv_label_set_text(tip, "Tip: Long-press any tile (incl. TX/TUNE/DASH), tab, or top-bar button to drag & customize.");
+	restore_scroll_y(ui->set_wrap, saved_set_sy);
 }
 
 /* --- Module builders --- */
@@ -2125,6 +2166,7 @@ static lv_obj_t *mod_widget(ui_console_t *ui, ui_module_id_t mod)
 static void populate_deck(ui_console_t *ui, int deck_idx)
 {
 	if (!ui || deck_idx < 0 || deck_idx >= 2 || !ui->deck_grid[deck_idx]) return;
+	int32_t saved_sy = save_scroll_y(ui->deck_wrap[deck_idx]);
 	lv_obj_clean(ui->deck_grid[deck_idx]);
 
 	uint8_t bit = (deck_idx == 0) ? UI_DECK_MAIN : UI_DECK_DSPCW;
@@ -2156,11 +2198,13 @@ static void populate_deck(ui_console_t *ui, int deck_idx)
 		lv_obj_set_user_data(btn, (void *)t);
 		lv_obj_add_event_cb(btn, on_tile_long_press, LV_EVENT_LONG_PRESSED, ui);
 	}
+	restore_scroll_y(ui->deck_wrap[deck_idx], saved_sy);
 }
 
 static void refresh_logs(ui_console_t *ui)
 {
 	if (!ui || !ui->log_list) return;
+	int32_t saved_sy = save_scroll_y(ui->log_list);
 	const ui_palette_t *p = ui->pal;
 	lv_obj_clean(ui->log_list);
 	ui->log_row_count = 0;
@@ -2204,11 +2248,13 @@ static void refresh_logs(ui_console_t *ui)
 		lv_obj_set_user_data(row, (void *)(intptr_t)r->id);
 		lv_obj_add_event_cb(row, on_log_row_click, LV_EVENT_CLICKED, ui);
 	}
+	restore_scroll_y(ui->log_list, saved_sy);
 }
 
 static void refresh_digis(ui_console_t *ui)
 {
 	if (!ui || !ui->digi_list) return;
+	int32_t saved_sy = save_scroll_y(ui->digi_list);
 	lv_obj_clean(ui->digi_list);
 	if (!ui->backend || !ui->backend->ops->get_decodes) {
 		lv_obj_t *l = lv_label_create(ui->digi_list);
@@ -2229,6 +2275,7 @@ static void refresh_digis(ui_console_t *ui)
 		uint32_t col = dec[i].is_tx ? ui->pal->accent : (dec[i].is_cq ? ui->pal->led_active : ui->pal->fg_primary);
 		lv_obj_set_style_text_color(l, ui_col(col), 0);
 	}
+	restore_scroll_y(ui->digi_list, saved_sy);
 }
 
 static void draw_swr_sweep(ui_console_t *ui, int draw_count)
@@ -2509,8 +2556,89 @@ static void build_dock_tabs(ui_console_t *ui, lv_obj_t *bar, bool is_left)
 	lv_obj_add_event_cb(cl, is_left ? on_close_left : on_close_right, LV_EVENT_CLICKED, ui);
 }
 
+static void apply_dock_widths(ui_console_t *ui)
+{
+	if (!ui || (!ui->left_open && !ui->right_open)) return;
+	int32_t body_h = ui->h - ui->met.top_bar_h - ui->met.pad * 2;
+	int32_t ch = body_h - ui->met.tab_h - 6;
+	int32_t pan_chrome_h = ui->met.pan_bar_h + 8;
+	int32_t avail_w = ui->w - ui->met.pad * 2;
+	int32_t splitter_w = ui->hidpi ? 16 : 10;
+
+	int32_t lw = 0, rw = 0;
+	if (ui->left_open && ui->right_open) {
+		if (ui->dock_split < 0.22f) ui->dock_split = 0.22f;
+		if (ui->dock_split > 0.78f) ui->dock_split = 0.78f;
+		int32_t usable_w = avail_w - splitter_w - ui->met.gap * 2;
+		if (usable_w < 200) usable_w = 200;
+		lw = (int32_t)((float)usable_w * ui->dock_split);
+		rw = usable_w - lw;
+		if (ui->dock_splitter) {
+			lv_obj_clear_flag(ui->dock_splitter, LV_OBJ_FLAG_HIDDEN);
+			lv_obj_set_size(ui->dock_splitter, splitter_w, body_h);
+		}
+	} else {
+		if (ui->dock_splitter) lv_obj_add_flag(ui->dock_splitter, LV_OBJ_FLAG_HIDDEN);
+		if (ui->left_open) lw = avail_w;
+		else rw = avail_w;
+	}
+
+	if (ui->left_open) {
+		lv_obj_set_size(ui->dock_left, lw, body_h);
+		lv_obj_t *aw = mod_widget(ui, ui->left_active);
+		lv_obj_set_size(ui->cont_left, lw - 2, ch);
+		lv_obj_set_size(aw, lw - 4, ch - 2);
+		if (ui->left_active == UI_MOD_PAN && ui->pan)
+			ui_panadapter_resize(ui->pan, lw - 10, ch - pan_chrome_h);
+	}
+	if (ui->right_open) {
+		lv_obj_set_size(ui->dock_right, rw, body_h);
+		lv_obj_t *aw = mod_widget(ui, ui->right_active);
+		lv_obj_set_size(ui->cont_right, rw - 2, ch);
+		lv_obj_set_size(aw, rw - 4, ch - 2);
+		if (ui->right_active == UI_MOD_PAN && ui->pan)
+			ui_panadapter_resize(ui->pan, rw - 10, ch - pan_chrome_h);
+	}
+}
+
+static void on_dock_splitter_event(lv_event_t *e)
+{
+	ui_console_t *ui = (ui_console_t *)lv_event_get_user_data(e);
+	if (!ui || !ui->left_open || !ui->right_open || !ui->dock_splitter) return;
+	lv_event_code_t code = lv_event_get_code(e);
+	if (code == LV_EVENT_PRESSED) {
+		ui->dock_splitting = true;
+		lv_obj_set_style_border_color(ui->dock_splitter, ui_col(ui->pal->border_focus), 0);
+		if (ui->dock_splitter_grip)
+			lv_obj_set_style_bg_color(ui->dock_splitter_grip, ui_col(ui->pal->led_active), 0);
+	} else if (code == LV_EVENT_PRESSING && ui->dock_splitting) {
+		lv_indev_t *indev = lv_indev_active();
+		if (!indev) indev = ui->ptr_indev;
+		if (!indev) return;
+		lv_point_t pt;
+		lv_indev_get_point(indev, &pt);
+		int32_t avail_w = ui->w - ui->met.pad * 2;
+		float ratio = (avail_w > 0) ? ((float)(pt.x - ui->met.pad) / (float)avail_w) : 0.5f;
+		if (ratio < 0.22f) ratio = 0.22f;
+		if (ratio > 0.78f) ratio = 0.78f;
+		ui->dock_split = ratio;
+		apply_dock_widths(ui);
+	} else if (code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST) {
+		ui->dock_splitting = false;
+		lv_obj_set_style_border_color(ui->dock_splitter, ui_col(ui->pal->border_bezel), 0);
+		if (ui->dock_splitter_grip)
+			lv_obj_set_style_bg_color(ui->dock_splitter_grip, ui_col(ui->pal->border_softkey), 0);
+	}
+}
+
 static void rebuild_layout(ui_console_t *ui)
 {
+	int32_t sy_set = save_scroll_y(ui->set_wrap);
+	int32_t sy_deck0 = save_scroll_y(ui->deck_wrap[0]);
+	int32_t sy_deck1 = save_scroll_y(ui->deck_wrap[1]);
+	int32_t sy_log = save_scroll_y(ui->log_list);
+	int32_t sy_digi = save_scroll_y(ui->digi_list);
+
 	for (int i = 0; i < UI_MOD_COUNT; i++) {
 		lv_obj_t *mw = mod_widget(ui, (ui_module_id_t)i);
 		lv_obj_set_parent(mw, ui->screen);
@@ -2525,6 +2653,7 @@ static void rebuild_layout(ui_console_t *ui)
 	bool show_dash = (!ui->left_open && !ui->right_open);
 	if (show_dash) {
 		lv_obj_add_flag(ui->dock_left, LV_OBJ_FLAG_HIDDEN);
+		if (ui->dock_splitter) lv_obj_add_flag(ui->dock_splitter, LV_OBJ_FLAG_HIDDEN);
 		lv_obj_add_flag(ui->dock_right, LV_OBJ_FLAG_HIDDEN);
 		lv_obj_clear_flag(ui->dashboard, LV_OBJ_FLAG_HIDDEN);
 		int32_t dw = ui->w - ui->met.pad * 2;
@@ -2579,7 +2708,14 @@ static void rebuild_layout(ui_console_t *ui)
 		refresh_logs(ui);
 		refresh_digis(ui);
 		refresh_dynamic_labels(ui);
+		lv_obj_update_layout(ui->body);
+		restore_scroll_y(ui->set_wrap, sy_set);
+		restore_scroll_y(ui->deck_wrap[0], sy_deck0);
+		restore_scroll_y(ui->deck_wrap[1], sy_deck1);
+		restore_scroll_y(ui->log_list, sy_log);
+		restore_scroll_y(ui->digi_list, sy_digi);
 		lv_obj_move_foreground(ui->focus_overlay);
+		lv_obj_move_foreground(ui->picker_overlay);
 		lv_obj_move_foreground(ui->keypad_overlay);
 		lv_obj_move_foreground(ui->log_modal);
 		return;
@@ -2589,54 +2725,42 @@ static void rebuild_layout(ui_console_t *ui)
 	if (ui->left_open) ensure_active_dock_valid(ui, true);
 	if (ui->right_open) ensure_active_dock_valid(ui, false);
 
-	int32_t avail_w = ui->w - ui->met.pad * 2;
-	int32_t lw = 0, rw = 0;
-	if (ui->left_open && ui->right_open) {
-		float split = ui->hidpi ? 0.50f : 0.56f;
-		lw = (int32_t)((float)avail_w * split) - ui->met.gap / 2;
-		rw = avail_w - lw - ui->met.gap;
-	} else if (ui->left_open) lw = avail_w;
-	else if (ui->right_open) rw = avail_w;
-
 	if (ui->left_open) {
 		lv_obj_clear_flag(ui->dock_left, LV_OBJ_FLAG_HIDDEN);
-		lv_obj_set_size(ui->dock_left, lw, body_h);
 		build_dock_tabs(ui, ui->tabs_left, true);
 		lv_obj_t *aw = mod_widget(ui, ui->left_active);
 		lv_obj_set_parent(aw, ui->cont_left);
 		lv_obj_clear_flag(aw, LV_OBJ_FLAG_HIDDEN);
-		int32_t ch = body_h - ui->met.tab_h - 6;
-		lv_obj_set_size(ui->cont_left, lw - 2, ch);
-		lv_obj_set_size(aw, lw - 4, ch - 2);
 		lv_obj_set_style_border_width(aw, 0, 0);
-		if (ui->left_active == UI_MOD_PAN && ui->pan)
-			ui_panadapter_resize(ui->pan, lw - 10, ch - pan_chrome_h);
 	} else {
 		lv_obj_add_flag(ui->dock_left, LV_OBJ_FLAG_HIDDEN);
 	}
 
 	if (ui->right_open) {
 		lv_obj_clear_flag(ui->dock_right, LV_OBJ_FLAG_HIDDEN);
-		lv_obj_set_size(ui->dock_right, rw, body_h);
 		build_dock_tabs(ui, ui->tabs_right, false);
 		lv_obj_t *aw = mod_widget(ui, ui->right_active);
 		lv_obj_set_parent(aw, ui->cont_right);
 		lv_obj_clear_flag(aw, LV_OBJ_FLAG_HIDDEN);
-		int32_t ch = body_h - ui->met.tab_h - 6;
-		lv_obj_set_size(ui->cont_right, rw - 2, ch);
-		lv_obj_set_size(aw, rw - 4, ch - 2);
 		lv_obj_set_style_border_width(aw, 0, 0);
-		if (ui->right_active == UI_MOD_PAN && ui->pan)
-			ui_panadapter_resize(ui->pan, rw - 10, ch - pan_chrome_h);
 	} else {
 		lv_obj_add_flag(ui->dock_right, LV_OBJ_FLAG_HIDDEN);
 	}
+
+	apply_dock_widths(ui);
 
 	for (int d = 0; d < 2; d++) populate_deck(ui, d);
 	refresh_logs(ui);
 	refresh_digis(ui);
 	refresh_dynamic_labels(ui);
+	lv_obj_update_layout(ui->body);
+	restore_scroll_y(ui->set_wrap, sy_set);
+	restore_scroll_y(ui->deck_wrap[0], sy_deck0);
+	restore_scroll_y(ui->deck_wrap[1], sy_deck1);
+	restore_scroll_y(ui->log_list, sy_log);
+	restore_scroll_y(ui->digi_list, sy_digi);
 	lv_obj_move_foreground(ui->focus_overlay);
+	lv_obj_move_foreground(ui->picker_overlay);
 	lv_obj_move_foreground(ui->keypad_overlay);
 	lv_obj_move_foreground(ui->log_modal);
 	if (ui->osk && ui_osk_is_open(ui->osk))
@@ -2785,6 +2909,9 @@ static void build_chrome(ui_console_t *ui)
 	ui->drag_trash = NULL;
 	ui->drag_src_obj = NULL;
 	ui->drag_top_placeholder = NULL;
+	ui->dock_splitter = NULL;
+	ui->dock_splitter_grip = NULL;
+	ui->dock_splitting = false;
 	memset(ui->top_item_btns, 0, sizeof(ui->top_item_btns));
 	ui->osk_bind_count = 0;
 
@@ -2808,6 +2935,7 @@ static void build_chrome(ui_console_t *ui)
 	ui->vfo_well = lv_obj_create(ui->top_bar);
 	lv_obj_set_size(ui->vfo_well, ui->met.vfo_w, ui->met.top_bar_h - ui->met.pad * 2);
 	style_clean_box(ui->vfo_well, ui->pal->bg_recessed, ui->pal->border_bezel, 2, 3);
+	apply_btn_press_style(ui->vfo_well, ui->pal->bg_recessed);
 	lv_obj_set_flex_flow(ui->vfo_well, LV_FLEX_FLOW_COLUMN);
 	lv_obj_set_flex_align(ui->vfo_well, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER);
 	lv_obj_clear_flag(ui->vfo_well, LV_OBJ_FLAG_SCROLLABLE);
@@ -2865,6 +2993,24 @@ static void build_chrome(ui_console_t *ui)
 	ui->cont_left = lv_obj_create(ui->dock_left);
 	style_clean_box(ui->cont_left, ui->pal->bg_panel, ui->pal->bg_panel, 0, 0);
 	lv_obj_clear_flag(ui->cont_left, LV_OBJ_FLAG_SCROLLABLE);
+
+	ui->dock_splitter = lv_obj_create(ui->body);
+	lv_obj_set_width(ui->dock_splitter, ui->hidpi ? 16 : 10);
+	style_clean_box(ui->dock_splitter, ui->pal->bg_dock_hdr, ui->pal->border_bezel, 1, 0);
+	lv_obj_clear_flag(ui->dock_splitter, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_SCROLL_CHAIN);
+	lv_obj_add_flag(ui->dock_splitter, LV_OBJ_FLAG_CLICKABLE);
+	ui->dock_splitter_grip = lv_obj_create(ui->dock_splitter);
+	lv_obj_set_size(ui->dock_splitter_grip, 4, ui->hidpi ? 64 : 44);
+	lv_obj_set_style_bg_color(ui->dock_splitter_grip, ui_col(ui->pal->border_softkey), 0);
+	lv_obj_set_style_bg_opa(ui->dock_splitter_grip, LV_OPA_COVER, 0);
+	lv_obj_set_style_border_width(ui->dock_splitter_grip, 0, 0);
+	lv_obj_set_style_radius(ui->dock_splitter_grip, 2, 0);
+	lv_obj_clear_flag(ui->dock_splitter_grip, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+	lv_obj_center(ui->dock_splitter_grip);
+	lv_obj_add_event_cb(ui->dock_splitter, on_dock_splitter_event, LV_EVENT_PRESSED, ui);
+	lv_obj_add_event_cb(ui->dock_splitter, on_dock_splitter_event, LV_EVENT_PRESSING, ui);
+	lv_obj_add_event_cb(ui->dock_splitter, on_dock_splitter_event, LV_EVENT_RELEASED, ui);
+	lv_obj_add_event_cb(ui->dock_splitter, on_dock_splitter_event, LV_EVENT_PRESS_LOST, ui);
 
 	ui->dock_right = lv_obj_create(ui->body);
 	style_clean_box(ui->dock_right, ui->pal->bg_panel, ui->pal->border_bezel, 1, 0);
@@ -3247,6 +3393,9 @@ ui_style_id_t ui_console_get_style(const ui_console_t *ui) { return ui ? ui->sty
 void ui_console_set_hidpi(ui_console_t *ui, bool hidpi)
 {
 	if (!ui || ui->hidpi == hidpi) return;
+	float prev_def = ui->hidpi ? 0.50f : 0.56f;
+	float next_def = hidpi ? 0.50f : 0.56f;
+	if (fabsf(ui->dock_split - prev_def) < 0.005f) ui->dock_split = next_def;
 	ui->hidpi = hidpi;
 	ui->w = hidpi ? UI_TAB5_WIDTH : ui->base_w;
 	ui->h = hidpi ? UI_TAB5_HEIGHT : ui->base_h;
@@ -3764,6 +3913,29 @@ int32_t ui_console_get_set_scroll_y(const ui_console_t *ui)
 	if (!ui || !ui->set_wrap || !lv_obj_is_valid(ui->set_wrap)) return 0;
 	lv_obj_update_layout(ui->screen);
 	return lv_obj_get_scroll_y(ui->set_wrap);
+}
+
+int32_t ui_console_get_deck_scroll_y(const ui_console_t *ui, int deck_idx)
+{
+	if (!ui || deck_idx < 0 || deck_idx >= 2 || !ui->deck_wrap[deck_idx] || !lv_obj_is_valid(ui->deck_wrap[deck_idx])) return 0;
+	lv_obj_update_layout(ui->screen);
+	return lv_obj_get_scroll_y(ui->deck_wrap[deck_idx]);
+}
+
+float ui_console_get_pan_split(const ui_console_t *ui)
+{
+	return (ui && ui->pan) ? ui_panadapter_split_ratio(ui->pan) : 0.20f;
+}
+
+float ui_console_get_dock_split(const ui_console_t *ui)
+{
+	return ui ? ui->dock_split : 0.56f;
+}
+
+bool ui_console_get_dock_splitter_rect(const ui_console_t *ui, int32_t *x, int32_t *y, int32_t *w, int32_t *h)
+{
+	if (!ui || !ui->left_open || !ui->right_open || !ui->dock_splitter) return false;
+	return get_obj_rect(ui, ui->dock_splitter, x, y, w, h);
 }
 
 bool ui_console_get_ta_rect(const ui_console_t *ui, int field_idx, int32_t *x, int32_t *y, int32_t *w, int32_t *h)

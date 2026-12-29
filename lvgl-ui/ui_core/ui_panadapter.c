@@ -10,7 +10,7 @@
 #define PAN_RULER_H   18
 #define PAN_MIN_SPAN  4000.0
 #define PAN_WF_BINS   512
-#define PAN_WF_CAP_H  360
+#define PAN_WF_CAP_H  540
 
 typedef struct {
 	double first_rf_hz;
@@ -192,8 +192,8 @@ static void on_pan_pointer(lv_event_t *ev)
 	} else if (code == LV_EVENT_PRESSING) {
 		if (p->dragging_divider) {
 			float ratio = (float)ly / (float)(p->h > 1 ? p->h : 1);
-			if (ratio < 0.25f) ratio = 0.25f;
-			if (ratio > 0.75f) ratio = 0.75f;
+			if (ratio < 0.12f) ratio = 0.12f;
+			if (ratio > 0.85f) ratio = 0.85f;
 			p->split_ratio = ratio;
 		} else {
 			int32_t dx = lx - p->press_x;
@@ -238,7 +238,7 @@ ui_panadapter_t *ui_panadapter_create(lv_obj_t *parent, int32_t w, int32_t h,
 	p->pal = pal;
 	p->on_tune = on_tune;
 	p->user_data = user_data;
-	p->split_ratio = 0.46f;
+	p->split_ratio = 0.20f;
 	p->native_span_hz = 48000.0;
 	p->valid_min_hz = -24000.0;
 	p->valid_max_hz = 24000.0;
@@ -281,7 +281,7 @@ void ui_panadapter_destroy(ui_panadapter_t *p)
 }
 
 lv_obj_t *ui_panadapter_obj(ui_panadapter_t *p) { return p ? p->canvas : NULL; }
-float ui_panadapter_split_ratio(const ui_panadapter_t *p) { return p ? p->split_ratio : 0.46f; }
+float ui_panadapter_split_ratio(const ui_panadapter_t *p) { return p ? p->split_ratio : 0.20f; }
 int32_t ui_panadapter_get_span(const ui_panadapter_t *p) { return p ? (int32_t)llround(p->target_span_hz) : 0; }
 double ui_panadapter_get_center(const ui_panadapter_t *p) { return p ? p->target_center_hz : 0.0; }
 
@@ -405,7 +405,7 @@ void ui_panadapter_render(ui_panadapter_t *p, const rig_caps_t *caps,
 	int32_t w = p->w;
 	int32_t h = p->h;
 	int32_t spec_h = (int32_t)((float)h * p->split_ratio);
-	if (spec_h < 40) spec_h = 40;
+	if (spec_h < 32) spec_h = 32;
 	if (spec_h > h - PAN_RULER_H - 30) spec_h = h - PAN_RULER_H - 30;
 	int32_t wf_y = spec_h + PAN_RULER_H;
 	int32_t wf_h = h - wf_y;

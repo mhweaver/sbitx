@@ -127,6 +127,10 @@ bool ui_console_handle_key(ui_console_t *ui, ui_special_key_t key);
 bool ui_console_is_picker_visible(const ui_console_t *ui);
 bool ui_console_get_picker_rect(const ui_console_t *ui, int32_t *x, int32_t *y, int32_t *w, int32_t *h);
 int32_t ui_console_get_set_scroll_y(const ui_console_t *ui);
+int32_t ui_console_get_deck_scroll_y(const ui_console_t *ui, int deck_idx);
+float ui_console_get_pan_split(const ui_console_t *ui);
+float ui_console_get_dock_split(const ui_console_t *ui);
+bool ui_console_get_dock_splitter_rect(const ui_console_t *ui, int32_t *x, int32_t *y, int32_t *w, int32_t *h);
 
 bool ui_console_is_dragging(const ui_console_t *ui);
 bool ui_console_get_drag_ghost_rect(const ui_console_t *ui, int32_t *x, int32_t *y, int32_t *w, int32_t *h);

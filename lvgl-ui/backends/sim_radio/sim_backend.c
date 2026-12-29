@@ -42,7 +42,7 @@ static const sim_signal_t g_sim_signals[] = {
 	/* 40M CW & FT8 */
 	{ 7025400, -76.0f, 120.0f, true },
 	{ 7028200, -68.0f, 110.0f, true },
-	{ 7030000, -62.0f, 100.0f, true },   /* QRP CW calling freq */
+	{ 7030650, -62.0f, 100.0f, true },   /* QRP CW calling freq */
 	{ 7031800, -74.0f, 130.0f, true },
 	{ 7036500, -70.0f, 140.0f, false },
 	{ 7074400, -70.0f,  90.0f, false },
@@ -179,14 +179,6 @@ static void sim_synth_spectrum(sim_ctx_t *s, uint64_t now_ms)
 				double env = exp(-norm * norm * 1.4);
 				float sig_db = sig->power_db + gain_ofs + (float)(10.0 * log10(qsb * key * env + 1e-4));
 				if (sig_db > db) db = sig_db;
-			}
-			/* Always place a lively reference beacon inside FT8/CW dial neighborhood if none visible */
-			double dial_beacon = rel_hz - (s->spec.is_cw ? 0.0 : 1200.0);
-			if (fabs(dial_beacon) < 420.0) {
-				double norm = dial_beacon / 95.0;
-				double w = 0.65 + 0.35 * sin(t * 2.1);
-				float b_db = -67.0f + gain_ofs + (float)(10.0 * log10(w * exp(-norm * norm * 1.2) + 1e-4));
-				if (b_db > db) db = b_db;
 			}
 		}
 

@@ -5,6 +5,7 @@
 #include "ui_tiles.h"
 
 #include <assert.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -123,6 +124,7 @@ static void check_profile(int32_t w, int32_t h, bool hidpi, const char *label)
 	assert(!ls.focus_overlay_visible);
 	assert(!ls.dashboard_visible);
 	assert(ls.left_dock_open && ls.right_dock_open);
+	assert(fabsf(ui_console_get_pan_split(ui) - 0.20f) < 0.01f);
 	if (hidpi) {
 		assert(ls.min_softkey_h >= 96); /* Tab5 ~8-9mm+ target */
 		assert(ls.top_bar_clipped == 0);
@@ -431,14 +433,22 @@ static void test_backend_digi_log_swr(void)
 
 	be->ops->destroy(be);
 
-	/* Also verify set_station on QMX profile */
+	/* Also verify set_station on QMX profile and zero dial-locked beacon carrier */
 	rig_backend_t *qmx = sim_backend_create(RIG_PROFILE_QMX);
 	assert(qmx->ops->set_station(qmx, "W7QMX", "DN06", "US-9876", "W7O/WV-002", "NA-066") == 0);
 	qmx->ops->get_state(qmx, &st);
 	assert(strcmp(st.mycall, "W7QMX") == 0 && strcmp(st.pota_ref, "US-9876") == 0 &&
 	       strcmp(st.sota_ref, "W7O/WV-002") == 0 && strcmp(st.iota_ref, "NA-066") == 0);
+
+	rig_spectrum_frame_t spec;
+	qmx->ops->set_freq(qmx, 7050000ULL);
+	for (int k = 0; k < 5; k++) { g_tick += 60; qmx->ops->poll(qmx, g_tick); }
+	qmx->ops->get_spectrum(qmx, &spec);
+	int idx0 = (int)llround((0.0 - spec.first_hz) / spec.bin_step_hz);
+	assert(idx0 >= 0 && idx0 < spec.count);
+	assert(spec.bins_db[idx0] < -95.0f);
 	qmx->ops->destroy(qmx);
-	printf("  [PASS] sim_backend digi_send / log CRUD / swr_sweep / set_station\n");
+	printf("  [PASS] sim_backend digi_send / log CRUD / swr_sweep / set_station / no_dial_beacon\n");
 }
 
 static int32_t g_test_ptr_x = 0;
@@ -694,11 +704,50 @@ static void test_pointer_drag_and_drop(bool hidpi, const char *label)
 	ui_console_set_osk_enabled(ui, true);
 	assert(ui_console_get_osk_enabled(ui));
 
+	/* 9. Scroll position preservation across module hide/show & OSK toggle */
+	ui_console_open_tab(ui, UI_MOD_SET);
+	pump_ui(ui, 2, 35);
+	ui_console_handle_wheel(ui, w - 120, h / 2, 480);
+	pump_ui(ui, 2, 35);
+	int32_t sy_keep = ui_console_get_set_scroll_y(ui);
+	assert(sy_keep > 100);
+	ui_console_set_module_hidden(ui, UI_MOD_DIGI, true);
+	pump_ui(ui, 2, 35);
+	assert(abs(ui_console_get_set_scroll_y(ui) - sy_keep) <= 20);
+	ui_console_set_module_hidden(ui, UI_MOD_DIGI, false);
+	pump_ui(ui, 2, 35);
+	assert(abs(ui_console_get_set_scroll_y(ui) - sy_keep) <= 20);
+	ui_console_set_osk_enabled(ui, false);
+	pump_ui(ui, 2, 35);
+	assert(abs(ui_console_get_set_scroll_y(ui) - sy_keep) <= 20);
+	ui_console_set_osk_enabled(ui, true);
+	pump_ui(ui, 2, 35);
+
+	/* 10. Draggable dock splitter bar resizes left/right docks & resets cleanly */
+	int32_t spx, spy, spw, sph;
+	assert(ui_console_get_dock_splitter_rect(ui, &spx, &spy, &spw, &sph));
+	float split0 = ui_console_get_dock_split(ui);
+	int32_t scx = spx + spw / 2, scy = spy + sph / 2;
+	g_test_ptr_x = scx; g_test_ptr_y = scy; g_test_ptr_down = true;
+	pump_ui(ui, 2, 35);
+	ptr_move_smooth(ui, scx, scy, scx - 140, scy, 6);
+	float split_l = ui_console_get_dock_split(ui);
+	assert(split_l < split0 - 0.08f);
+	ptr_move_smooth(ui, scx - 140, scy, scx + 120, scy, 8);
+	float split_r = ui_console_get_dock_split(ui);
+	assert(split_r > split0 + 0.06f);
+	g_test_ptr_down = false;
+	pump_ui(ui, 2, 35);
+	assert(fabsf(ui_console_get_dock_split(ui) - split_r) < 0.01f);
+	ui_console_reset_layout(ui);
+	pump_ui(ui, 2, 35);
+	assert(fabsf(ui_console_get_dock_split(ui) - (hidpi ? 0.50f : 0.56f)) < 0.01f);
+
 	ui_console_destroy(ui);
 	sbx->ops->destroy(sbx);
 	lv_deinit();
 	free(draw_buf);
-	printf("  [PASS] pointer_drag_and_drop_%s (deck/top/trash/tab/wheel/picker/osk/kbd)\n", label);
+	printf("  [PASS] pointer_drag_and_drop_%s (deck/top/trash/tab/wheel/picker/osk/kbd/scroll/splitter)\n", label);
 }
 
 int main(void)
