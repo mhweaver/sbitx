@@ -87,8 +87,6 @@ typedef struct {
 	int32_t pan_bar_h;
 	int32_t pan_btn_w;
 	int32_t pan_btn_h;
-	int32_t pan_spots_h;
-	int32_t pan_spot_btn_h;
 	int32_t picker_btn_h;
 	const lv_font_t *font_vfo;
 	const lv_font_t *font_vfo_b;

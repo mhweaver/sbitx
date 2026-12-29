@@ -1,27 +1,48 @@
 #include "ui_console.h"
+#include "ui_osk.h"
 #include "ui_panadapter.h"
 #include "ui_smeter.h"
 #include "ui_tiles.h"
 
+#include <ctype.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
+#define UI_MAX_TOP_ITEMS  16
+#define UI_MAX_DECK_TILES 40
+#define UI_ID_SZ          16
+#define UI_SWR_W          360
+#define UI_SWR_H          140
+
 static const char *const g_mod_names[UI_MOD_COUNT] = {
 	"PAN", "DIGI", "MAIN", "DSP/CW", "ALL", "LOG", "CMD", "SET", "EXT"
 };
 
-static const struct { const char *label; uint64_t hz; const char *mode; } g_spots[] = {
-	{ "80M FT8", 3573000,  "FT8" },
-	{ "40M CW",  7030000,  "CW"  },
-	{ "40M FT8", 7074000,  "FT8" },
-	{ "40M SSB", 7185000,  "LSB" },
-	{ "20M CW",  14060000, "CW"  },
-	{ "20M FT8", 14074000, "FT8" },
-	{ "20M SSB", 14200000, "USB" },
-	{ "10M CW",  28060000, "CW"  },
+static const ui_module_id_t g_default_mod_order[UI_MOD_COUNT] = {
+	UI_MOD_PAN, UI_MOD_LOG,
+	UI_MOD_MAIN, UI_MOD_DSPCW, UI_MOD_ALL, UI_MOD_DIGI, UI_MOD_CMD, UI_MOD_SET, UI_MOD_EXT
 };
+
+static const char *const g_default_top_items[] = {
+	"DASH", "TUNE", "TX", "MUTE", "AF", "GAIN"
+};
+
+typedef enum {
+	UI_DRAG_NONE = 0,
+	UI_DRAG_DECK_TILE,
+	UI_DRAG_TOP_ITEM,
+	UI_DRAG_DOCK_TAB,
+} ui_drag_kind_t;
+
+typedef struct {
+	lv_obj_t *ta;
+	const char *title;
+	lv_keyboard_mode_t mode;
+	bool keep_open;
+	ui_osk_submit_cb_t on_submit;
+} osk_bind_t;
 
 struct ui_console {
 	lv_obj_t *screen;
@@ -40,20 +61,38 @@ struct ui_console {
 	rig_meter_t meter;
 	rig_spectrum_frame_t spec;
 	uint64_t last_state_ver;
-	uint64_t last_rig_profile;
 
 	ui_profile_switch_cb_t on_profile_switch;
 	void *profile_ud;
 	ui_hidpi_cb_t on_hidpi_change;
 	void *hidpi_ud;
 
-	/* Dock assignment state */
-	int8_t mod_side[UI_MOD_COUNT]; /* 0 = left dock, 1 = right dock */
+	/* Dock layout & module visibility state */
+	int8_t mod_side[UI_MOD_COUNT];        /* 0 = left dock, 1 = right dock */
+	ui_module_id_t mod_order[UI_MOD_COUNT];
+	bool mod_hidden[UI_MOD_COUNT];
+	bool show_move_btns;
 	bool left_open;
 	bool right_open;
 	ui_module_id_t left_active;
 	ui_module_id_t right_active;
 	bool dash_cards[UI_MOD_COUNT];
+
+	/* Configurable top-bar shortcuts (after pinned L and R) */
+	char top_items[UI_MAX_TOP_ITEMS][UI_ID_SZ];
+	int top_item_count;
+
+	/* User-reorderable deck tile lists */
+	char deck_order[3][UI_MAX_DECK_TILES][UI_ID_SZ];
+	int deck_order_count[3];
+
+	/* Deferred rebuild flags (prevents use-after-free during drag/drop callbacks) */
+	bool dirty_layout;
+	bool dirty_top;
+	bool dirty_decks;
+	bool dirty_logs;
+	bool dirty_digis;
+	bool dirty_set;
 
 	/* Focus & picker state */
 	const ui_tile_def_t *armed_tile;
@@ -62,6 +101,36 @@ struct ui_console {
 	char keypad_buf[20];
 	int32_t min_tile_h_observed;
 	int active_deck_tiles;
+
+	/* LOG selection & edit modal state */
+	int32_t selected_log_id;
+	int32_t modal_log_id;
+	bool modal_is_edit;
+	rig_qso_row_t log_rows[32];
+	int log_row_count;
+
+	/* Live SWR sweep state */
+	bool swr_sweeping;
+	int swr_step;
+	int swr_count;
+	int swr_run_num;
+	uint64_t swr_start_hz;
+	uint64_t swr_stop_hz;
+	char swr_band[8];
+	rig_swr_point_t swr_pts[RIG_MAX_SWR_POINTS];
+
+	/* Drag-and-drop long-press state */
+	lv_indev_t *ptr_indev;
+	ui_drag_kind_t drag_kind;
+	bool drag_suppress_click;
+	int drag_deck_idx;
+	int drag_from_idx;
+	char drag_id[UI_ID_SZ];
+	ui_module_id_t drag_mod;
+	lv_obj_t *drag_ghost;
+	lv_obj_t *drag_ghost_lbl;
+	lv_obj_t *drag_trash;
+	lv_obj_t *drag_trash_lbl;
 
 	/* Top cluster widgets */
 	lv_obj_t *top_bar;
@@ -74,41 +143,40 @@ struct ui_console {
 	lv_obj_t *top_strip;
 	lv_obj_t *btn_dock_l;
 	lv_obj_t *btn_dock_r;
-	lv_obj_t *btn_dash;
-	lv_obj_t *btn_tune;
-	lv_obj_t *btn_tx;
-	lv_obj_t *btn_mute;
-	lv_obj_t *btn_af;
-	lv_obj_t *btn_gain; /* IF on sBitx, RF on QMX */
+	lv_obj_t *top_item_btns[UI_MAX_TOP_ITEMS];
 
 	/* Body & docks */
 	lv_obj_t *body;
 	lv_obj_t *dock_left;
-	lv_obj_t *dock_right;
 	lv_obj_t *tabs_left;
-	lv_obj_t *tabs_right;
 	lv_obj_t *cont_left;
+	lv_obj_t *dock_right;
+	lv_obj_t *tabs_right;
 	lv_obj_t *cont_right;
-	lv_obj_t *dashboard;
-	lv_obj_t *dash_grid;
 
-	/* Persistent module widgets */
+	lv_obj_t *dashboard;
+	lv_obj_t *dash_bar;
+	lv_obj_t *dash_stage;
+
+	/* Module roots */
 	lv_obj_t *pan_wrap;
 	lv_obj_t *pan_toolbar;
 	lv_obj_t *pan_info_lbl;
 	ui_panadapter_t *pan;
-	lv_obj_t *pan_spots;
 
 	lv_obj_t *digi_wrap;
 	lv_obj_t *digi_list;
 	lv_obj_t *digi_sel_lbl;
+	lv_obj_t *digi_ta;
 
-	lv_obj_t *deck_wrap[3]; /* MAIN, DSPCW, ALL */
+	lv_obj_t *deck_wrap[3];
 	lv_obj_t *deck_picker_bar[3];
 	lv_obj_t *deck_grid[3];
 
 	lv_obj_t *log_wrap;
-	lv_obj_t *log_table;
+	lv_obj_t *log_list;
+	lv_obj_t *log_edit_btn;
+	lv_obj_t *log_del_btn;
 
 	lv_obj_t *cmd_wrap;
 	lv_obj_t *cmd_ta;
@@ -121,7 +189,7 @@ struct ui_console {
 	uint32_t *ext_swr_buf;
 	lv_obj_t *ext_diag_lbl;
 
-	/* Overlays (zero layout reflow!) */
+	/* Overlays */
 	lv_obj_t *focus_overlay;
 	lv_obj_t *focus_lbl;
 	lv_obj_t *focus_val_lbl;
@@ -132,18 +200,35 @@ struct ui_console {
 	lv_obj_t *keypad_overlay;
 	lv_obj_t *keypad_disp;
 
-	/* Small user_data records for callbacks */
-	int mod_indices[UI_MOD_COUNT];
-	int style_indices[3];
+	lv_obj_t *log_modal;
+	lv_obj_t *log_modal_title;
+	lv_obj_t *log_ta_call;
+	lv_obj_t *log_ta_rst_s;
+	lv_obj_t *log_ta_rst_r;
+	lv_obj_t *log_ta_grid;
+	lv_obj_t *log_ta_notes;
+	lv_obj_t *log_modal_del;
+
+	ui_osk_t *osk;
+	osk_bind_t osk_binds[8];
+	int osk_bind_count;
+
+	/* Stable user_data slots for top-bar items */
+	int top_btn_indices[UI_MAX_TOP_ITEMS];
 };
 
 static void rebuild_layout(ui_console_t *ui);
+static void rebuild_top_strip(ui_console_t *ui);
+static void rebuild_set_tab(ui_console_t *ui);
 static void refresh_dynamic_labels(ui_console_t *ui);
 static void populate_deck(ui_console_t *ui, int deck_idx);
 static void refresh_focus_overlay(ui_console_t *ui);
 static void refresh_logs(ui_console_t *ui);
 static void refresh_digis(ui_console_t *ui);
-static void draw_swr_sweep(ui_console_t *ui);
+static void draw_swr_sweep(ui_console_t *ui, int draw_count);
+static void on_global_indev(lv_event_t *e);
+static void build_chrome(ui_console_t *ui);
+static void free_child_drivers(ui_console_t *ui);
 
 static void fmt_freq(uint64_t hz, char *out, size_t sz)
 {
@@ -152,6 +237,24 @@ static void fmt_freq(uint64_t hz, char *out, size_t sz)
 	uint64_t rem = hz % 1000ULL;
 	snprintf(out, sz, "%02llu.%03llu.%03llu",
 	         (unsigned long long)mhz, (unsigned long long)khz, (unsigned long long)rem);
+}
+
+static bool point_in_obj(lv_obj_t *o, int32_t x, int32_t y)
+{
+	if (!o || lv_obj_has_flag(o, LV_OBJ_FLAG_HIDDEN)) return false;
+	lv_area_t a;
+	lv_obj_get_coords(o, &a);
+	return (x >= a.x1 && x <= a.x2 && y >= a.y1 && y <= a.y2);
+}
+
+static bool obj_is_or_in_textarea(lv_obj_t *obj)
+{
+	lv_obj_t *cur = obj;
+	while (cur) {
+		if (lv_obj_check_type(cur, &lv_textarea_class)) return true;
+		cur = lv_obj_get_parent(cur);
+	}
+	return false;
 }
 
 static void style_clean_box(lv_obj_t *o, uint32_t bg, uint32_t border, int32_t bw, int32_t pad)
@@ -166,26 +269,55 @@ static void style_clean_box(lv_obj_t *o, uint32_t bg, uint32_t border, int32_t b
 	lv_obj_set_style_shadow_width(o, 0, 0);
 }
 
+static void style_textarea(lv_obj_t *ta, const ui_console_t *ui, int32_t h)
+{
+	const ui_palette_t *p = ui->pal;
+	lv_obj_set_height(ta, h);
+	lv_textarea_set_one_line(ta, true);
+	lv_obj_set_style_bg_color(ta, ui_col(p->bg_recessed), 0);
+	lv_obj_set_style_bg_opa(ta, LV_OPA_COVER, 0);
+	lv_obj_set_style_border_color(ta, ui_col(p->border_bezel), 0);
+	lv_obj_set_style_border_color(ta, ui_col(p->border_focus), LV_STATE_FOCUSED);
+	lv_obj_set_style_border_width(ta, 1, 0);
+	lv_obj_set_style_radius(ta, 2, 0);
+	lv_obj_set_style_text_color(ta, ui_col(p->fg_primary), 0);
+	lv_obj_set_style_text_font(ta, ui->hidpi ? ui->met.font_small : ui->met.font_label, 0);
+	lv_obj_set_style_text_color(ta, ui_col(p->fg_legend), LV_PART_TEXTAREA_PLACEHOLDER);
+	lv_obj_set_style_pad_hor(ta, 6, 0);
+	lv_obj_set_style_pad_ver(ta, ui->hidpi ? 10 : 4, 0);
+}
+
 static lv_obj_t *make_hw_btn(lv_obj_t *parent, const char *legend, const char *val,
                              int32_t w, int32_t h, const ui_console_t *ui,
                              bool active, lv_event_cb_t cb, void *ud)
 {
 	const ui_palette_t *p = ui->pal;
+	bool has_legend = (legend && legend[0] != '\0');
 	lv_obj_t *btn = lv_button_create(parent);
 	lv_obj_set_size(btn, w, h);
 	style_clean_box(btn, active ? p->bg_softkey_active : p->bg_softkey,
 	                active ? p->border_focus : p->border_softkey, 1, ui->hidpi ? 4 : 2);
 	lv_obj_set_flex_flow(btn, LV_FLEX_FLOW_COLUMN);
-	lv_obj_set_flex_align(btn, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+	lv_obj_set_flex_align(btn, has_legend ? LV_FLEX_ALIGN_SPACE_BETWEEN : LV_FLEX_ALIGN_SPACE_BETWEEN,
+	                      LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 	lv_obj_clear_flag(btn, LV_OBJ_FLAG_SCROLLABLE);
 
-	if (legend && legend[0]) {
+	if (has_legend) {
 		lv_obj_t *l = lv_label_create(btn);
 		lv_label_set_text(l, legend);
 		lv_obj_set_style_text_font(l, ui->met.font_label, 0);
 		uint32_t leg_col = active ? (p->id == UI_STYLE_NIGHT_OPS ? 0xFFD0A8u : 0xCBE3FFu) : p->fg_legend;
 		lv_obj_set_style_text_color(l, ui_col(leg_col), 0);
+	} else {
+		/* Invisible top spacer so single-label text stays optically centered above LED strip */
+		lv_obj_t *sp = lv_obj_create(btn);
+		lv_obj_set_size(sp, 1, ui->hidpi ? 5 : 3);
+		lv_obj_set_style_bg_opa(sp, LV_OPA_TRANSP, 0);
+		lv_obj_set_style_border_width(sp, 0, 0);
+		lv_obj_set_style_pad_all(sp, 0, 0);
+		lv_obj_clear_flag(sp, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
 	}
+
 	lv_obj_t *v = lv_label_create(btn);
 	lv_label_set_text(v, val ? val : "");
 	lv_obj_set_style_text_font(v, (ui->hidpi && w >= 120) ? ui->met.font_value : ui->met.font_small, 0);
@@ -204,6 +336,435 @@ static lv_obj_t *make_hw_btn(lv_obj_t *parent, const char *legend, const char *v
 	return btn;
 }
 
+static void band_edges_for_freq(uint64_t hz, uint64_t *start_hz, uint64_t *stop_hz, const char **band_name)
+{
+	if (hz < 4500000ULL)       { *start_hz = 3500000ULL;  *stop_hz = 4000000ULL;  *band_name = "80M"; }
+	else if (hz < 6000000ULL)  { *start_hz = 5330000ULL;  *stop_hz = 5405000ULL;  *band_name = "60M"; }
+	else if (hz < 8500000ULL)  { *start_hz = 7000000ULL;  *stop_hz = 7300000ULL;  *band_name = "40M"; }
+	else if (hz < 12000000ULL) { *start_hz = 10100000ULL; *stop_hz = 10150000ULL; *band_name = "30M"; }
+	else if (hz < 16000000ULL) { *start_hz = 14000000ULL; *stop_hz = 14350000ULL; *band_name = "20M"; }
+	else if (hz < 19500000ULL) { *start_hz = 18068000ULL; *stop_hz = 18168000ULL; *band_name = "17M"; }
+	else if (hz < 23000000ULL) { *start_hz = 21000000ULL; *stop_hz = 21450000ULL; *band_name = "15M"; }
+	else if (hz < 26500000ULL) { *start_hz = 24890000ULL; *stop_hz = 24990000ULL; *band_name = "12M"; }
+	else                       { *start_hz = 28000000ULL; *stop_hz = 29700000ULL; *band_name = "10M"; }
+}
+
+static const char *resolve_top_item_tile_id(const ui_console_t *ui, const char *id)
+{
+	if (!id) return "";
+	if (!strcmp(id, "GAIN"))
+		return rig_has_cap(&ui->caps, RIG_CAP_RF_GAIN) ? "RF_GAIN" : "IF";
+	return id;
+}
+
+static const char *top_item_label(const ui_console_t *ui, const char *id)
+{
+	if (!strcmp(id, "DASH")) return "DASH";
+	if (!strcmp(id, "TUNE")) return "TUNE";
+	if (!strcmp(id, "TX"))   return "TX";
+	if (!strcmp(id, "GAIN")) return rig_has_cap(&ui->caps, RIG_CAP_RF_GAIN) ? "RF" : "IF";
+	const char *tid = resolve_top_item_tile_id(ui, id);
+	const ui_tile_def_t *t = ui_tiles_find(tid);
+	return t ? t->label : id;
+}
+
+static int32_t top_item_width(const ui_console_t *ui, const char *id)
+{
+	int32_t bw = ui->met.top_btn_w;
+	if (ui->hidpi) {
+		if (!strcmp(id, "AF") || !strcmp(id, "GAIN") || !strcmp(id, "RF_GAIN") || !strcmp(id, "IF"))
+			return 82;
+		return bw;
+	}
+	if (!strcmp(id, "AF") || !strcmp(id, "GAIN") || !strcmp(id, "RF_GAIN") || !strcmp(id, "IF"))
+		return (bw * 5) / 6;
+	return bw;
+}
+
+static void init_default_deck_orders(ui_console_t *ui)
+{
+	int total = 0;
+	const ui_tile_def_t *all = ui_tiles_all(&total);
+	for (int d = 0; d < 3; d++) {
+		uint8_t bit = (d == 0) ? UI_DECK_MAIN : ((d == 1) ? UI_DECK_DSPCW : UI_DECK_ALL);
+		int cnt = 0;
+		for (int i = 0; i < total && cnt < UI_MAX_DECK_TILES; i++) {
+			if (all[i].deck_mask & bit) {
+				snprintf(ui->deck_order[d][cnt], UI_ID_SZ, "%s", all[i].id);
+				cnt++;
+			}
+		}
+		ui->deck_order_count[d] = cnt;
+	}
+}
+
+static void reset_default_layout_state(ui_console_t *ui)
+{
+	ui->left_open = true;
+	ui->right_open = true;
+	ui->left_active = UI_MOD_PAN;
+	ui->right_active = UI_MOD_MAIN;
+	ui->show_move_btns = false;
+
+	for (int i = 0; i < UI_MOD_COUNT; i++) {
+		ui->mod_order[i] = g_default_mod_order[i];
+		ui->mod_hidden[i] = false;
+		ui->mod_side[i] = 1;
+		ui->dash_cards[i] = false;
+	}
+	/* Left dock: PAN + LOG. Right dock: all other modules */
+	ui->mod_side[UI_MOD_PAN] = 0;
+	ui->mod_side[UI_MOD_LOG] = 0;
+	ui->dash_cards[UI_MOD_PAN] = true;
+	ui->dash_cards[UI_MOD_MAIN] = true;
+
+	ui->top_item_count = (int)(sizeof(g_default_top_items) / sizeof(g_default_top_items[0]));
+	for (int i = 0; i < ui->top_item_count; i++) {
+		snprintf(ui->top_items[i], UI_ID_SZ, "%s", g_default_top_items[i]);
+	}
+
+	init_default_deck_orders(ui);
+}
+
+static void ensure_active_dock_valid(ui_console_t *ui, bool is_left)
+{
+	int8_t side = is_left ? 0 : 1;
+	ui_module_id_t *act = is_left ? &ui->left_active : &ui->right_active;
+	if (ui->mod_side[*act] == side && !ui->mod_hidden[*act]) return;
+	for (int i = 0; i < UI_MOD_COUNT; i++) {
+		ui_module_id_t m = ui->mod_order[i];
+		if (ui->mod_side[m] == side && !ui->mod_hidden[m]) {
+			*act = m;
+			return;
+		}
+	}
+	if (is_left) ui->left_open = false;
+	else ui->right_open = false;
+}
+
+static void set_btn_active_visual(lv_obj_t *btn, const ui_palette_t *p, uint32_t bg, uint32_t border, uint32_t led_col, uint32_t fg)
+{
+	if (!btn) return;
+	lv_obj_set_style_bg_color(btn, ui_col(bg), 0);
+	lv_obj_set_style_border_color(btn, ui_col(border), 0);
+	uint32_t nc = lv_obj_get_child_count(btn);
+	for (uint32_t i = 0; i < nc; i++) {
+		lv_obj_t *ch = lv_obj_get_child(btn, i);
+		if (lv_obj_check_type(ch, &lv_label_class)) {
+			lv_obj_set_style_text_color(ch, ui_col(fg), 0);
+		} else if (i == nc - 1) {
+			lv_obj_set_style_bg_color(ch, ui_col(led_col), 0);
+		}
+	}
+	(void)p;
+}
+
+/* --- OSK bindings & submit callbacks --- */
+static void on_ta_open_osk(lv_event_t *e)
+{
+	ui_console_t *ui = (ui_console_t *)lv_event_get_user_data(e);
+	if (!ui || !ui->osk) return;
+	lv_obj_t *ta = (lv_obj_t *)lv_event_get_target(e);
+	for (int i = 0; i < ui->osk_bind_count; i++) {
+		if (ui->osk_binds[i].ta == ta) {
+			ui_osk_open(ui->osk, ta, ui->osk_binds[i].title,
+			            ui->osk_binds[i].mode, ui->osk_binds[i].keep_open,
+			            ui->osk_binds[i].on_submit, ui);
+			return;
+		}
+	}
+}
+
+static void bind_ta_osk(ui_console_t *ui, lv_obj_t *ta, const char *title,
+                        lv_keyboard_mode_t mode, bool keep_open,
+                        ui_osk_submit_cb_t on_submit)
+{
+	if (!ui || !ta || ui->osk_bind_count >= 8) return;
+	osk_bind_t *b = &ui->osk_binds[ui->osk_bind_count++];
+	b->ta = ta;
+	b->title = title;
+	b->mode = mode;
+	b->keep_open = keep_open;
+	b->on_submit = on_submit;
+	lv_obj_add_event_cb(ta, on_ta_open_osk, LV_EVENT_CLICKED, ui);
+	lv_obj_add_event_cb(ta, on_ta_open_osk, LV_EVENT_FOCUSED, ui);
+}
+
+static void submit_cmd_text(void *ud, lv_obj_t *ta)
+{
+	ui_console_t *ui = (ui_console_t *)ud;
+	(void)ta;
+	if (!ui || !ui->cmd_ta || !ui->backend || !ui->backend->ops->cmd_exec) return;
+	const char *txt = lv_textarea_get_text(ui->cmd_ta);
+	if (!txt || !txt[0]) return;
+	char reply[128] = "";
+	ui->backend->ops->cmd_exec(ui->backend, txt, reply, sizeof(reply));
+	char line[192];
+	snprintf(line, sizeof(line), "> %s\n%s\n", txt, reply);
+	size_t cur = strlen(ui->cmd_hist);
+	size_t add = strlen(line);
+	if (cur + add >= sizeof(ui->cmd_hist)) ui->cmd_hist[0] = '\0';
+	strncat(ui->cmd_hist, line, sizeof(ui->cmd_hist) - strlen(ui->cmd_hist) - 1);
+	if (ui->cmd_log_lbl) lv_label_set_text(ui->cmd_log_lbl, ui->cmd_hist);
+	lv_textarea_set_text(ui->cmd_ta, "");
+}
+
+static void submit_digi_text(void *ud, lv_obj_t *ta)
+{
+	ui_console_t *ui = (ui_console_t *)ud;
+	(void)ta;
+	if (!ui || !ui->digi_ta || !ui->backend) return;
+	const char *txt = lv_textarea_get_text(ui->digi_ta);
+	if (!txt || !txt[0]) return;
+	if (ui->backend->ops->digi_send)
+		ui->backend->ops->digi_send(ui->backend, txt);
+	else if (ui->backend->ops->cw_send)
+		ui->backend->ops->cw_send(ui->backend, txt);
+	lv_textarea_set_text(ui->digi_ta, "");
+	ui->dirty_digis = true;
+	refresh_digis(ui);
+}
+
+static void close_log_modal(ui_console_t *ui)
+{
+	if (ui->osk && ui_osk_is_open(ui->osk)) ui_osk_close(ui->osk);
+	if (ui->log_modal) lv_obj_add_flag(ui->log_modal, LV_OBJ_FLAG_HIDDEN);
+}
+
+static void save_log_modal(ui_console_t *ui)
+{
+	if (!ui || !ui->backend) return;
+	const char *call = lv_textarea_get_text(ui->log_ta_call);
+	const char *rst_s = lv_textarea_get_text(ui->log_ta_rst_s);
+	const char *rst_r = lv_textarea_get_text(ui->log_ta_rst_r);
+	const char *grid = lv_textarea_get_text(ui->log_ta_grid);
+	const char *notes = lv_textarea_get_text(ui->log_ta_notes);
+	if (!call || !call[0]) return;
+
+	if (ui->modal_is_edit && ui->backend->ops->log_update) {
+		ui->backend->ops->log_update(ui->backend, ui->modal_log_id,
+		                             call, rst_s ? rst_s : "", rst_r ? rst_r : "",
+		                             grid ? grid : "", notes ? notes : "");
+	} else if (ui->backend->ops->log_add) {
+		ui->backend->ops->log_add(ui->backend, call,
+		                          rst_s && rst_s[0] ? rst_s : "599",
+		                          rst_r && rst_r[0] ? rst_r : "599",
+		                          grid ? grid : "", notes ? notes : "");
+	}
+	close_log_modal(ui);
+	refresh_logs(ui);
+}
+
+static void open_log_modal(ui_console_t *ui, bool is_edit)
+{
+	if (!ui || !ui->log_modal) return;
+	ui->modal_is_edit = is_edit;
+	if (is_edit) {
+		const rig_qso_row_t *sel = NULL;
+		for (int i = 0; i < ui->log_row_count; i++) {
+			if (ui->log_rows[i].id == ui->selected_log_id) { sel = &ui->log_rows[i]; break; }
+		}
+		if (!sel) return;
+		ui->modal_log_id = sel->id;
+		lv_label_set_text(ui->log_modal_title, "EDIT QSO");
+		lv_textarea_set_text(ui->log_ta_call, sel->call);
+		lv_textarea_set_text(ui->log_ta_rst_s, sel->rst_sent);
+		lv_textarea_set_text(ui->log_ta_rst_r, sel->rst_rcvd);
+		lv_textarea_set_text(ui->log_ta_grid, sel->grid);
+		lv_textarea_set_text(ui->log_ta_notes, sel->comments);
+		lv_obj_clear_flag(ui->log_modal_del, LV_OBJ_FLAG_HIDDEN);
+	} else {
+		ui->modal_log_id = -1;
+		lv_label_set_text(ui->log_modal_title, "NEW QSO");
+		lv_textarea_set_text(ui->log_ta_call, "");
+		lv_textarea_set_text(ui->log_ta_rst_s, "599");
+		lv_textarea_set_text(ui->log_ta_rst_r, "599");
+		lv_textarea_set_text(ui->log_ta_grid, "");
+		lv_textarea_set_text(ui->log_ta_notes, "");
+		lv_obj_add_flag(ui->log_modal_del, LV_OBJ_FLAG_HIDDEN);
+	}
+	lv_obj_clear_flag(ui->log_modal, LV_OBJ_FLAG_HIDDEN);
+	lv_obj_move_foreground(ui->log_modal);
+}
+
+static void submit_log_field(void *ud, lv_obj_t *ta)
+{
+	(void)ta;
+	save_log_modal((ui_console_t *)ud);
+}
+
+/* --- Drag-and-drop helpers --- */
+static void start_drag(ui_console_t *ui, ui_drag_kind_t kind, const char *label,
+                       int deck_idx, int from_idx, const char *id, ui_module_id_t mod)
+{
+	if (!ui || !ui->drag_ghost) return;
+	ui->drag_kind = kind;
+	ui->drag_suppress_click = true;
+	ui->drag_deck_idx = deck_idx;
+	ui->drag_from_idx = from_idx;
+	ui->drag_mod = mod;
+	snprintf(ui->drag_id, sizeof(ui->drag_id), "%s", id ? id : "");
+
+	lv_label_set_text(ui->drag_ghost_lbl, label ? label : "");
+	lv_obj_clear_flag(ui->drag_ghost, LV_OBJ_FLAG_HIDDEN);
+	lv_obj_move_foreground(ui->drag_ghost);
+
+	if (kind == UI_DRAG_TOP_ITEM && ui->drag_trash) {
+		lv_obj_clear_flag(ui->drag_trash, LV_OBJ_FLAG_HIDDEN);
+		lv_obj_move_foreground(ui->drag_trash);
+	}
+	if (ui->osk && ui_osk_is_open(ui->osk)) ui_osk_close(ui->osk);
+}
+
+static void update_drag_visual(ui_console_t *ui, int32_t x, int32_t y)
+{
+	if (!ui || ui->drag_kind == UI_DRAG_NONE || !ui->drag_ghost) return;
+	int32_t gw = lv_obj_get_width(ui->drag_ghost);
+	int32_t gh = lv_obj_get_height(ui->drag_ghost);
+	lv_obj_set_pos(ui->drag_ghost, x - gw / 2, y - gh / 2);
+
+	if (ui->drag_kind == UI_DRAG_TOP_ITEM && ui->drag_trash) {
+		bool over_trash = point_in_obj(ui->drag_trash, x, y);
+		lv_obj_set_style_border_color(ui->drag_trash,
+		                              ui_col(over_trash ? 0xFFFFFFu : ui->pal->border_focus), 0);
+	}
+}
+
+static void finish_drag(ui_console_t *ui, int32_t x, int32_t y)
+{
+	if (!ui || ui->drag_kind == UI_DRAG_NONE) return;
+	ui_drag_kind_t kind = ui->drag_kind;
+	ui->drag_kind = UI_DRAG_NONE;
+
+	if (ui->drag_ghost) lv_obj_add_flag(ui->drag_ghost, LV_OBJ_FLAG_HIDDEN);
+	if (ui->drag_trash) lv_obj_add_flag(ui->drag_trash, LV_OBJ_FLAG_HIDDEN);
+
+	if (kind == UI_DRAG_DECK_TILE) {
+		if (point_in_obj(ui->top_strip, x, y) || point_in_obj(ui->top_bar, x, y)) {
+			/* Copy dragged deck tile into top bar at dropped X position */
+			int insert_idx = ui->top_item_count;
+			for (int i = 0; i < ui->top_item_count; i++) {
+				if (ui->top_item_btns[i]) {
+					lv_area_t a;
+					lv_obj_get_coords(ui->top_item_btns[i], &a);
+					if (x < (a.x1 + a.x2) / 2) { insert_idx = i; break; }
+				}
+			}
+			const char *tid = ui->drag_id;
+			if (!strcmp(tid, "RF_GAIN") || !strcmp(tid, "IF")) tid = "GAIN";
+			ui_console_top_bar_add(ui, tid, insert_idx);
+		} else {
+			/* Reorder within the active deck */
+			int d = ui->drag_deck_idx;
+			if (d >= 0 && d < 3 && ui->deck_grid[d]) {
+				uint32_t cnt = lv_obj_get_child_count(ui->deck_grid[d]);
+				int to_idx = ui->deck_order_count[d] - 1;
+				for (uint32_t i = 0; i < cnt; i++) {
+					lv_obj_t *ch = lv_obj_get_child(ui->deck_grid[d], i);
+					lv_area_t a;
+					lv_obj_get_coords(ch, &a);
+					if (y >= a.y1 && y <= a.y2 && x >= a.x1 && x <= a.x2) {
+						const ui_tile_def_t *target = (const ui_tile_def_t *)lv_obj_get_user_data(ch);
+						if (target) {
+							for (int k = 0; k < ui->deck_order_count[d]; k++) {
+								if (!strcmp(ui->deck_order[d][k], target->id)) {
+									to_idx = k;
+									break;
+								}
+							}
+						}
+						break;
+					}
+				}
+				ui_console_deck_reorder(ui, d, ui->drag_id, to_idx);
+			}
+		}
+	} else if (kind == UI_DRAG_TOP_ITEM) {
+		if ((ui->drag_trash && point_in_obj(ui->drag_trash, x, y)) || y > ui->met.top_bar_h + 24) {
+			ui_console_top_bar_remove(ui, ui->drag_id);
+		} else {
+			int to_idx = ui->top_item_count - 1;
+			for (int i = 0; i < ui->top_item_count; i++) {
+				if (ui->top_item_btns[i]) {
+					lv_area_t a;
+					lv_obj_get_coords(ui->top_item_btns[i], &a);
+					if (x < (a.x1 + a.x2) / 2) { to_idx = i; break; }
+				}
+			}
+			ui_console_top_bar_move(ui, ui->drag_from_idx, to_idx);
+		}
+	} else if (kind == UI_DRAG_DOCK_TAB) {
+		ui_module_id_t m = ui->drag_mod;
+		if (m >= 0 && m < UI_MOD_COUNT) {
+			int8_t cur_side = ui->mod_side[m];
+			int8_t dst_side = cur_side;
+			if (point_in_obj(ui->dock_left, x, y) || point_in_obj(ui->tabs_left, x, y)) dst_side = 0;
+			else if (point_in_obj(ui->dock_right, x, y) || point_in_obj(ui->tabs_right, x, y)) dst_side = 1;
+
+			if (dst_side != cur_side) {
+				ui->mod_side[m] = dst_side;
+				if (dst_side == 0) { ui->left_active = m; ui->left_open = true; ensure_active_dock_valid(ui, false); }
+				else { ui->right_active = m; ui->right_open = true; ensure_active_dock_valid(ui, true); }
+				ui->dirty_layout = true;
+			} else {
+				/* Reorder within dock tab bar based on drop X */
+				lv_obj_t *bar = (cur_side == 0) ? ui->tabs_left : ui->tabs_right;
+				ui_module_id_t target_mod = m;
+				uint32_t nc = lv_obj_get_child_count(bar);
+				for (uint32_t i = 0; i < nc; i++) {
+					lv_obj_t *ch = lv_obj_get_child(bar, i);
+					lv_area_t a;
+					lv_obj_get_coords(ch, &a);
+					intptr_t cid = (intptr_t)lv_obj_get_user_data(ch);
+					if (cid >= 0 && cid < UI_MOD_COUNT && x >= a.x1 && x <= a.x2) {
+						target_mod = (ui_module_id_t)cid;
+						break;
+					}
+				}
+				if (target_mod != m) {
+					int fi = -1, ti = -1;
+					for (int i = 0; i < UI_MOD_COUNT; i++) {
+						if (ui->mod_order[i] == m) fi = i;
+						if (ui->mod_order[i] == target_mod) ti = i;
+					}
+					if (fi >= 0 && ti >= 0) {
+						ui_module_id_t tmp = ui->mod_order[fi];
+						if (fi < ti) memmove(&ui->mod_order[fi], &ui->mod_order[fi + 1], (size_t)(ti - fi) * sizeof(ui_module_id_t));
+						else memmove(&ui->mod_order[ti + 1], &ui->mod_order[ti], (size_t)(fi - ti) * sizeof(ui_module_id_t));
+						ui->mod_order[ti] = tmp;
+						ui->dirty_layout = true;
+					}
+				}
+			}
+		}
+	}
+}
+
+static void on_global_indev(lv_event_t *e)
+{
+	ui_console_t *ui = (ui_console_t *)lv_event_get_user_data(e);
+	if (!ui) return;
+	lv_indev_t *indev = (lv_indev_t *)lv_event_get_target(e);
+	lv_event_code_t code = lv_event_get_code(e);
+	lv_point_t pt;
+	lv_indev_get_point(indev, &pt);
+
+	if (code == LV_EVENT_PRESSED) {
+		ui->drag_suppress_click = false;
+		if (ui->osk && ui_osk_is_open(ui->osk)) {
+			lv_obj_t *hit = lv_indev_search_obj(ui->screen, &pt);
+			if (!ui_osk_contains_obj(ui->osk, hit) && !obj_is_or_in_textarea(hit)) {
+				ui_osk_close(ui->osk);
+			}
+		}
+	} else if (code == LV_EVENT_PRESSING) {
+		if (ui->drag_kind != UI_DRAG_NONE) update_drag_visual(ui, pt.x, pt.y);
+	} else if (code == LV_EVENT_RELEASED) {
+		if (ui->drag_kind != UI_DRAG_NONE) finish_drag(ui, pt.x, pt.y);
+	}
+}
+
+/* --- Event handlers --- */
 static void on_pan_tune(void *ud, uint64_t new_hz)
 {
 	ui_console_t *ui = (ui_console_t *)ud;
@@ -214,7 +775,6 @@ static void on_pan_tune(void *ud, uint64_t new_hz)
 	}
 }
 
-/* --- Event handlers --- */
 static void on_vfo_tap(lv_event_t *e)
 {
 	ui_console_t *ui = (ui_console_t *)lv_event_get_user_data(e);
@@ -244,62 +804,69 @@ static void on_toggle_dock_r(lv_event_t *e)
 	ui_console_set_dock_open(ui, false, !ui->right_open);
 }
 
-static void on_toggle_dash(lv_event_t *e)
+static void activate_tile(ui_console_t *ui, const ui_tile_def_t *t)
+{
+	if (!t || !ui->backend) return;
+	if (t->kind == UI_TILE_ACTION) {
+		if (!strcmp(t->id, "PAD")) ui_console_show_keypad(ui, true);
+		else if (!strcmp(t->id, "A/B") && ui->backend->ops->vfo_swap) ui->backend->ops->vfo_swap(ui->backend);
+	} else if (t->kind == UI_TILE_CYCLE) {
+		ui_tile_cycle(t, ui->backend, &ui->state);
+	} else if (t->kind == UI_TILE_PICKER) {
+		ui->picker_tile = (ui->picker_tile == t) ? NULL : t;
+		if (!ui->mod_hidden[UI_MOD_MAIN]) ui_console_open_tab(ui, UI_MOD_MAIN);
+	} else if (t->kind == UI_TILE_FOCUS) {
+		ui_console_arm_tile_by_id(ui, t->id);
+	}
+	ui->backend->ops->get_state(ui->backend, &ui->state);
+	ui->dirty_decks = true;
+	refresh_dynamic_labels(ui);
+}
+
+static void on_top_item_click(lv_event_t *e)
 {
 	ui_console_t *ui = (ui_console_t *)lv_event_get_user_data(e);
-	if (ui->left_open || ui->right_open) {
-		ui->left_open = false;
-		ui->right_open = false;
+	if (ui->drag_suppress_click) { ui->drag_suppress_click = false; return; }
+	lv_obj_t *btn = (lv_obj_t *)lv_event_get_target(e);
+	int idx = (int)(intptr_t)lv_obj_get_user_data(btn);
+	if (idx < 0 || idx >= ui->top_item_count) return;
+	const char *id = ui->top_items[idx];
+	if (!strcmp(id, "DASH")) {
+		if (ui->left_open || ui->right_open) {
+			ui->left_open = false;
+			ui->right_open = false;
+		} else {
+			ui->left_open = true;
+			ui->right_open = true;
+		}
+		rebuild_layout(ui);
+	} else if (!strcmp(id, "TUNE")) {
+		if (ui->backend && ui->backend->ops->ptt_set) {
+			ui->backend->ops->ptt_set(ui->backend, !ui->state.tune, true);
+			ui->backend->ops->get_state(ui->backend, &ui->state);
+			refresh_dynamic_labels(ui);
+		}
+	} else if (!strcmp(id, "TX")) {
+		if (ui->backend && ui->backend->ops->ptt_set) {
+			bool next = !(ui->state.tx && !ui->state.tune);
+			ui->backend->ops->ptt_set(ui->backend, next, false);
+			ui->backend->ops->get_state(ui->backend, &ui->state);
+			refresh_dynamic_labels(ui);
+		}
 	} else {
-		ui->left_open = true;
-		ui->right_open = true;
-	}
-	rebuild_layout(ui);
-}
-
-static void on_tx_btn(lv_event_t *e)
-{
-	ui_console_t *ui = (ui_console_t *)lv_event_get_user_data(e);
-	if (ui->backend && ui->backend->ops->ptt_set) {
-		bool next = !(ui->state.tx && !ui->state.tune);
-		ui->backend->ops->ptt_set(ui->backend, next, false);
-		ui->backend->ops->get_state(ui->backend, &ui->state);
-		refresh_dynamic_labels(ui);
+		const char *tid = resolve_top_item_tile_id(ui, id);
+		activate_tile(ui, ui_tiles_find(tid));
 	}
 }
 
-static void on_tune_btn(lv_event_t *e)
+static void on_top_item_long_press(lv_event_t *e)
 {
 	ui_console_t *ui = (ui_console_t *)lv_event_get_user_data(e);
-	if (ui->backend && ui->backend->ops->ptt_set) {
-		bool next = !ui->state.tune;
-		ui->backend->ops->ptt_set(ui->backend, next, true);
-		ui->backend->ops->get_state(ui->backend, &ui->state);
-		refresh_dynamic_labels(ui);
-	}
-}
-
-static void on_mute_btn(lv_event_t *e)
-{
-	ui_console_t *ui = (ui_console_t *)lv_event_get_user_data(e);
-	if (ui->backend && ui->backend->ops->set_mute) {
-		ui->backend->ops->set_mute(ui->backend, !ui->state.mute);
-		ui->backend->ops->get_state(ui->backend, &ui->state);
-		refresh_dynamic_labels(ui);
-	}
-}
-
-static void on_af_btn(lv_event_t *e)
-{
-	ui_console_t *ui = (ui_console_t *)lv_event_get_user_data(e);
-	ui_console_arm_tile_by_id(ui, "AF");
-}
-
-static void on_gain_btn(lv_event_t *e)
-{
-	ui_console_t *ui = (ui_console_t *)lv_event_get_user_data(e);
-	const char *id = rig_has_cap(&ui->caps, RIG_CAP_RF_GAIN) ? "RF_GAIN" : "IF";
-	ui_console_arm_tile_by_id(ui, id);
+	lv_obj_t *btn = (lv_obj_t *)lv_event_get_target(e);
+	int idx = (int)(intptr_t)lv_obj_get_user_data(btn);
+	if (idx < 0 || idx >= ui->top_item_count) return;
+	const char *id = ui->top_items[idx];
+	start_drag(ui, UI_DRAG_TOP_ITEM, top_item_label(ui, id), -1, idx, id, UI_MOD_COUNT);
 }
 
 static void on_move_left(lv_event_t *e) { ui_console_move_active_tab((ui_console_t *)lv_event_get_user_data(e), false); }
@@ -310,21 +877,19 @@ static void on_close_right(lv_event_t *e) { ui_console_set_dock_open((ui_console
 static void on_tab_click(lv_event_t *e)
 {
 	ui_console_t *ui = (ui_console_t *)lv_event_get_user_data(e);
+	if (ui->drag_suppress_click) { ui->drag_suppress_click = false; return; }
 	lv_obj_t *btn = (lv_obj_t *)lv_event_get_target(e);
 	intptr_t mod = (intptr_t)lv_obj_get_user_data(btn);
 	ui_console_open_tab(ui, (ui_module_id_t)mod);
 }
 
-static void on_spot_click(lv_event_t *e)
+static void on_tab_long_press(lv_event_t *e)
 {
 	ui_console_t *ui = (ui_console_t *)lv_event_get_user_data(e);
 	lv_obj_t *btn = (lv_obj_t *)lv_event_get_target(e);
-	int idx = (int)(intptr_t)lv_obj_get_user_data(btn);
-	if (idx >= 0 && idx < (int)(sizeof(g_spots) / sizeof(g_spots[0])) && ui->backend) {
-		if (ui->backend->ops->set_freq) ui->backend->ops->set_freq(ui->backend, g_spots[idx].hz);
-		if (ui->backend->ops->set_mode) ui->backend->ops->set_mode(ui->backend, g_spots[idx].mode);
-		ui->backend->ops->get_state(ui->backend, &ui->state);
-		refresh_dynamic_labels(ui);
+	intptr_t mod = (intptr_t)lv_obj_get_user_data(btn);
+	if (mod >= 0 && mod < UI_MOD_COUNT) {
+		start_drag(ui, UI_DRAG_DOCK_TAB, g_mod_names[mod], -1, -1, "", (ui_module_id_t)mod);
 	}
 }
 
@@ -348,23 +913,23 @@ static void on_pan_ctrl(lv_event_t *e)
 static void on_tile_click(lv_event_t *e)
 {
 	ui_console_t *ui = (ui_console_t *)lv_event_get_user_data(e);
+	if (ui->drag_suppress_click) { ui->drag_suppress_click = false; return; }
 	lv_obj_t *btn = (lv_obj_t *)lv_event_get_target(e);
 	const ui_tile_def_t *t = (const ui_tile_def_t *)lv_obj_get_user_data(btn);
-	if (!t || !ui->backend) return;
-
-	if (t->kind == UI_TILE_ACTION) {
-		if (!strcmp(t->id, "PAD")) ui_console_show_keypad(ui, true);
-		else if (!strcmp(t->id, "A/B") && ui->backend->ops->vfo_swap) ui->backend->ops->vfo_swap(ui->backend);
-	} else if (t->kind == UI_TILE_CYCLE) {
-		ui_tile_cycle(t, ui->backend, &ui->state);
-	} else if (t->kind == UI_TILE_PICKER) {
-		ui->picker_tile = (ui->picker_tile == t) ? NULL : t;
-	} else if (t->kind == UI_TILE_FOCUS) {
-		ui_console_arm_tile_by_id(ui, t->id);
-	}
-	ui->backend->ops->get_state(ui->backend, &ui->state);
+	activate_tile(ui, t);
 	for (int d = 0; d < 3; d++) populate_deck(ui, d);
-	refresh_dynamic_labels(ui);
+}
+
+static void on_tile_long_press(lv_event_t *e)
+{
+	ui_console_t *ui = (ui_console_t *)lv_event_get_user_data(e);
+	lv_obj_t *btn = (lv_obj_t *)lv_event_get_target(e);
+	const ui_tile_def_t *t = (const ui_tile_def_t *)lv_obj_get_user_data(btn);
+	if (!t) return;
+	lv_obj_t *grid = lv_obj_get_parent(btn);
+	int d_idx = 0;
+	for (int d = 0; d < 3; d++) if (ui->deck_grid[d] == grid) d_idx = d;
+	start_drag(ui, UI_DRAG_DECK_TILE, t->label, d_idx, -1, t->id, UI_MOD_COUNT);
 }
 
 static void on_picker_opt(lv_event_t *e)
@@ -446,38 +1011,95 @@ static void on_hidpi_toggle(lv_event_t *e)
 	ui_console_set_hidpi(ui, !ui->hidpi);
 }
 
-static void on_cmd_send(lv_event_t *e)
+static void on_move_btns_toggle(lv_event_t *e)
 {
 	ui_console_t *ui = (ui_console_t *)lv_event_get_user_data(e);
-	if (!ui->backend || !ui->backend->ops->cmd_exec) return;
-	const char *txt = lv_textarea_get_text(ui->cmd_ta);
-	if (!txt || !txt[0]) return;
-	char reply[128] = "";
-	ui->backend->ops->cmd_exec(ui->backend, txt, reply, sizeof(reply));
-	char line[192];
-	snprintf(line, sizeof(line), "> %s\n%s\n", txt, reply);
-	size_t cur = strlen(ui->cmd_hist);
-	size_t add = strlen(line);
-	if (cur + add >= sizeof(ui->cmd_hist)) {
-		ui->cmd_hist[0] = '\0';
-	}
-	strncat(ui->cmd_hist, line, sizeof(ui->cmd_hist) - strlen(ui->cmd_hist) - 1);
-	if (ui->cmd_log_lbl) lv_label_set_text(ui->cmd_log_lbl, ui->cmd_hist);
-	lv_textarea_set_text(ui->cmd_ta, "");
+	ui_console_set_show_move_btns(ui, !ui->show_move_btns);
 }
 
-static void on_log_quick(lv_event_t *e)
+static void on_reset_layout_btn(lv_event_t *e)
+{
+	ui_console_reset_layout((ui_console_t *)lv_event_get_user_data(e));
+}
+
+static void on_mod_vis_toggle(lv_event_t *e)
 {
 	ui_console_t *ui = (ui_console_t *)lv_event_get_user_data(e);
-	if (ui->backend && ui->backend->ops->log_add) {
-		ui->backend->ops->log_add(ui->backend, "K7DEMO", "599", "599", "DN70", "LVGL quick log");
+	lv_obj_t *btn = (lv_obj_t *)lv_event_get_target(e);
+	ui_module_id_t mod = (ui_module_id_t)(intptr_t)lv_obj_get_user_data(btn);
+	if (mod == UI_MOD_SET) return;
+	ui_console_set_module_hidden(ui, mod, !ui->mod_hidden[mod]);
+}
+
+static void on_top_cfg_toggle(lv_event_t *e)
+{
+	ui_console_t *ui = (ui_console_t *)lv_event_get_user_data(e);
+	lv_obj_t *btn = (lv_obj_t *)lv_event_get_target(e);
+	int idx = (int)(intptr_t)lv_obj_get_user_data(btn);
+	if (idx < 0 || idx >= (int)(sizeof(g_default_top_items) / sizeof(g_default_top_items[0]))) return;
+	const char *id = g_default_top_items[idx];
+	bool present = false;
+	for (int i = 0; i < ui->top_item_count; i++) {
+		if (!strcmp(ui->top_items[i], id)) { present = true; break; }
+	}
+	if (present) ui_console_top_bar_remove(ui, id);
+	else ui_console_top_bar_add(ui, id, ui->top_item_count);
+}
+
+static void on_cmd_send(lv_event_t *e)
+{
+	submit_cmd_text(lv_event_get_user_data(e), NULL);
+}
+
+static void on_digi_send(lv_event_t *e)
+{
+	submit_digi_text(lv_event_get_user_data(e), NULL);
+}
+
+static void on_log_row_click(lv_event_t *e)
+{
+	ui_console_t *ui = (ui_console_t *)lv_event_get_user_data(e);
+	lv_obj_t *btn = (lv_obj_t *)lv_event_get_target(e);
+	int32_t id = (int32_t)(intptr_t)lv_obj_get_user_data(btn);
+	ui->selected_log_id = id;
+	refresh_logs(ui);
+}
+
+static void on_log_new_btn(lv_event_t *e) { open_log_modal((ui_console_t *)lv_event_get_user_data(e), false); }
+static void on_log_edit_btn(lv_event_t *e) { open_log_modal((ui_console_t *)lv_event_get_user_data(e), true); }
+
+static void on_log_del_btn(lv_event_t *e)
+{
+	ui_console_t *ui = (ui_console_t *)lv_event_get_user_data(e);
+	if (ui->selected_log_id >= 0 && ui->backend && ui->backend->ops->log_delete) {
+		ui->backend->ops->log_delete(ui->backend, ui->selected_log_id);
+		ui->selected_log_id = -1;
+		close_log_modal(ui);
 		refresh_logs(ui);
 	}
 }
 
+static void on_log_modal_save(lv_event_t *e) { save_log_modal((ui_console_t *)lv_event_get_user_data(e)); }
+static void on_log_modal_cancel(lv_event_t *e) { close_log_modal((ui_console_t *)lv_event_get_user_data(e)); }
+
 static void on_swr_btn(lv_event_t *e)
 {
-	draw_swr_sweep((ui_console_t *)lv_event_get_user_data(e));
+	ui_console_t *ui = (ui_console_t *)lv_event_get_user_data(e);
+	if (!ui || !ui->backend || !ui->backend->ops->swr_sweep) return;
+	const char *bname = "40M";
+	band_edges_for_freq(ui->state.freq_hz, &ui->swr_start_hz, &ui->swr_stop_hz, &bname);
+	snprintf(ui->swr_band, sizeof(ui->swr_band), "%s", bname);
+	ui->swr_count = ui->backend->ops->swr_sweep(ui->backend, ui->swr_start_hz, ui->swr_stop_hz,
+	                                            25, ui->swr_pts, RIG_MAX_SWR_POINTS);
+	ui->swr_run_num++;
+	ui->swr_step = 2;
+	ui->swr_sweeping = (ui->swr_count >= 2);
+	draw_swr_sweep(ui, ui->swr_step);
+}
+
+static void on_keypad_close(lv_event_t *e)
+{
+	ui_console_show_keypad((ui_console_t *)lv_event_get_user_data(e), false);
 }
 
 static void on_keypad_key(lv_event_t *e)
@@ -487,11 +1109,13 @@ static void on_keypad_key(lv_event_t *e)
 	const char *k = (const char *)lv_obj_get_user_data(btn);
 	if (!k) return;
 	size_t n = strlen(ui->keypad_buf);
-	if (!strcmp(k, "X")) {
+	if (!strcmp(k, "CANCEL") || !strcmp(k, "X")) {
 		ui_console_show_keypad(ui, false);
 		return;
 	} else if (!strcmp(k, "CLR")) {
 		ui->keypad_buf[0] = '\0';
+	} else if (!strcmp(k, "BS")) {
+		if (n > 0) ui->keypad_buf[n - 1] = '\0';
 	} else if (!strcmp(k, "ENT")) {
 		double val = atof(ui->keypad_buf);
 		uint64_t hz = (val > 100.0) ? (uint64_t)(val * 1000.0) : (uint64_t)(val * 1000000.0);
@@ -526,7 +1150,7 @@ static void build_modules(ui_console_t *ui)
 {
 	const ui_palette_t *p = ui->pal;
 
-	/* PAN */
+	/* PAN (no band+mode combo buttons strip at bottom!) */
 	ui->pan_wrap = lv_obj_create(ui->screen);
 	style_clean_box(ui->pan_wrap, p->bg_panel, p->border_bezel, 0, 2);
 	lv_obj_set_flex_flow(ui->pan_wrap, LV_FLEX_FLOW_COLUMN);
@@ -563,38 +1187,46 @@ static void build_modules(ui_console_t *ui)
 	ui->pan = ui_panadapter_create(ui->pan_wrap, 480, 260, p, on_pan_tune, ui);
 	ui_panadapter_reset_view(ui->pan, &ui->caps);
 
-	ui->pan_spots = lv_obj_create(ui->pan_wrap);
-	lv_obj_set_size(ui->pan_spots, LV_PCT(100), ui->met.pan_spots_h);
-	style_clean_box(ui->pan_spots, p->bg_recessed, p->border_bezel, 1, 2);
-	lv_obj_set_flex_flow(ui->pan_spots, LV_FLEX_FLOW_ROW);
-	lv_obj_set_flex_align(ui->pan_spots, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-	lv_obj_set_scroll_dir(ui->pan_spots, LV_DIR_HOR);
-	for (int i = 0; i < (int)(sizeof(g_spots) / sizeof(g_spots[0])); i++) {
-		lv_obj_t *sb = lv_button_create(ui->pan_spots);
-		lv_obj_set_size(sb, LV_SIZE_CONTENT, ui->met.pan_spot_btn_h);
-		style_clean_box(sb, p->bg_softkey, p->border_softkey, 1, ui->hidpi ? 12 : 4);
-		lv_obj_t *sl = lv_label_create(sb);
-		lv_label_set_text(sl, g_spots[i].label);
-		lv_obj_set_style_text_font(sl, ui->hidpi ? ui->met.font_small : ui->met.font_label, 0);
-		lv_obj_set_style_text_color(sl, ui_col(p->fg_primary), 0);
-		lv_obj_center(sl);
-		lv_obj_set_user_data(sb, (void *)(intptr_t)i);
-		lv_obj_add_event_cb(sb, on_spot_click, LV_EVENT_CLICKED, ui);
-	}
-
-	/* DIGI */
+	/* DIGI (decode stream + freeform TX text entry & SEND) */
 	ui->digi_wrap = lv_obj_create(ui->screen);
 	style_clean_box(ui->digi_wrap, p->bg_panel, p->border_bezel, 0, 4);
 	lv_obj_set_flex_flow(ui->digi_wrap, LV_FLEX_FLOW_COLUMN);
+	lv_obj_clear_flag(ui->digi_wrap, LV_OBJ_FLAG_SCROLLABLE);
+
 	ui->digi_sel_lbl = lv_label_create(ui->digi_wrap);
 	lv_obj_set_style_text_font(ui->digi_sel_lbl, ui->met.font_small, 0);
 	lv_obj_set_style_text_color(ui->digi_sel_lbl, ui_col(p->accent), 0);
-	lv_label_set_text(ui->digi_sel_lbl, "FT8 / CW DECODES");
+	lv_label_set_text(ui->digi_sel_lbl, "FT8 / CW DECODES & TX");
+
 	ui->digi_list = lv_obj_create(ui->digi_wrap);
-	lv_obj_set_size(ui->digi_list, LV_PCT(100), LV_PCT(84));
+	lv_obj_set_width(ui->digi_list, LV_PCT(100));
+	lv_obj_set_flex_grow(ui->digi_list, 1);
 	style_clean_box(ui->digi_list, p->bg_recessed, p->border_bezel, 1, 4);
 	lv_obj_set_flex_flow(ui->digi_list, LV_FLEX_FLOW_COLUMN);
 	lv_obj_set_scroll_dir(ui->digi_list, LV_DIR_VER);
+
+	lv_obj_t *digi_bar = lv_obj_create(ui->digi_wrap);
+	lv_obj_set_size(digi_bar, LV_PCT(100), ui->hidpi ? 66 : 36);
+	style_clean_box(digi_bar, p->bg_dock_hdr, p->border_bezel, 1, 2);
+	lv_obj_set_flex_flow(digi_bar, LV_FLEX_FLOW_ROW);
+	lv_obj_set_flex_align(digi_bar, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+	lv_obj_clear_flag(digi_bar, LV_OBJ_FLAG_SCROLLABLE);
+
+	ui->digi_ta = lv_textarea_create(digi_bar);
+	lv_obj_set_flex_grow(ui->digi_ta, 1);
+	style_textarea(ui->digi_ta, ui, ui->hidpi ? 54 : 28);
+	lv_textarea_set_placeholder_text(ui->digi_ta, "Type message to transmit...");
+	bind_ta_osk(ui, ui->digi_ta, "DIGI TX", LV_KEYBOARD_MODE_TEXT_UPPER, true, submit_digi_text);
+
+	lv_obj_t *dsend = lv_button_create(digi_bar);
+	lv_obj_set_size(dsend, ui->hidpi ? 112 : 68, ui->hidpi ? 54 : 28);
+	style_clean_box(dsend, p->bg_softkey_active, p->border_focus, 1, 2);
+	lv_obj_t *dsl = lv_label_create(dsend);
+	lv_label_set_text(dsl, "SEND");
+	lv_obj_set_style_text_font(dsl, ui->hidpi ? ui->met.font_small : ui->met.font_label, 0);
+	lv_obj_set_style_text_color(dsl, ui_col(0xFFFFFFu), 0);
+	lv_obj_center(dsl);
+	lv_obj_add_event_cb(dsend, on_digi_send, LV_EVENT_CLICKED, ui);
 
 	/* Softkey decks: MAIN (0), DSP/CW (1), ALL (2) */
 	for (int d = 0; d < 3; d++) {
@@ -616,45 +1248,77 @@ static void build_modules(ui_console_t *ui)
 		lv_obj_set_style_pad_gap(ui->deck_grid[d], ui->met.gap, 0);
 	}
 
-	/* LOG */
+	/* LOG (same color scheme as DIGI + custom NEW / EDIT / DEL) */
 	ui->log_wrap = lv_obj_create(ui->screen);
 	style_clean_box(ui->log_wrap, p->bg_panel, p->border_bezel, 0, 4);
 	lv_obj_set_flex_flow(ui->log_wrap, LV_FLEX_FLOW_COLUMN);
+	lv_obj_clear_flag(ui->log_wrap, LV_OBJ_FLAG_SCROLLABLE);
+
 	lv_obj_t *log_bar = lv_obj_create(ui->log_wrap);
-	lv_obj_set_size(log_bar, LV_PCT(100), ui->hidpi ? 64 : 32);
+	lv_obj_set_size(log_bar, LV_PCT(100), ui->hidpi ? 64 : 34);
 	style_clean_box(log_bar, p->bg_dock_hdr, p->border_bezel, 1, 2);
 	lv_obj_set_flex_flow(log_bar, LV_FLEX_FLOW_ROW);
 	lv_obj_set_flex_align(log_bar, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-	lv_obj_t *ql = lv_button_create(log_bar);
-	lv_obj_set_size(ql, ui->hidpi ? 180 : 108, ui->hidpi ? 54 : 24);
-	style_clean_box(ql, p->bg_softkey_active, p->border_focus, 1, 2);
-	lv_obj_t *qll = lv_label_create(ql);
-	lv_label_set_text(qll, "+ LOG QSO");
-	lv_obj_set_style_text_font(qll, ui->hidpi ? ui->met.font_small : ui->met.font_label, 0);
-	lv_obj_set_style_text_color(qll, ui_col(0xFFFFFFu), 0);
-	lv_obj_center(qll);
-	lv_obj_add_event_cb(ql, on_log_quick, LV_EVENT_CLICKED, ui);
+	lv_obj_set_style_pad_gap(log_bar, 4, 0);
+	lv_obj_clear_flag(log_bar, LV_OBJ_FLAG_SCROLLABLE);
 
-	ui->log_table = lv_table_create(ui->log_wrap);
-	lv_obj_set_size(ui->log_table, LV_PCT(100), LV_PCT(86));
-	lv_table_set_column_count(ui->log_table, 5);
-	lv_obj_set_style_text_font(ui->log_table, ui->met.font_label, 0);
-	lv_obj_set_style_bg_color(ui->log_table, ui_col(p->bg_recessed), 0);
-	lv_obj_set_style_text_color(ui->log_table, ui_col(p->fg_primary), 0);
+	int32_t lbh = ui->hidpi ? 52 : 26;
+	lv_obj_t *bn = lv_button_create(log_bar);
+	lv_obj_set_size(bn, ui->hidpi ? 116 : 74, lbh);
+	style_clean_box(bn, p->bg_softkey_active, p->border_focus, 1, 2);
+	lv_obj_t *bnl = lv_label_create(bn);
+	lv_label_set_text(bnl, "+ NEW");
+	lv_obj_set_style_text_font(bnl, ui->hidpi ? ui->met.font_small : ui->met.font_label, 0);
+	lv_obj_set_style_text_color(bnl, ui_col(0xFFFFFFu), 0);
+	lv_obj_center(bnl);
+	lv_obj_add_event_cb(bn, on_log_new_btn, LV_EVENT_CLICKED, ui);
 
-	/* CMD */
+	ui->log_edit_btn = lv_button_create(log_bar);
+	lv_obj_set_size(ui->log_edit_btn, ui->hidpi ? 96 : 62, lbh);
+	style_clean_box(ui->log_edit_btn, p->bg_softkey, p->border_softkey, 1, 2);
+	lv_obj_t *bel = lv_label_create(ui->log_edit_btn);
+	lv_label_set_text(bel, "EDIT");
+	lv_obj_set_style_text_font(bel, ui->hidpi ? ui->met.font_small : ui->met.font_label, 0);
+	lv_obj_set_style_text_color(bel, ui_col(p->fg_primary), 0);
+	lv_obj_center(bel);
+	lv_obj_add_event_cb(ui->log_edit_btn, on_log_edit_btn, LV_EVENT_CLICKED, ui);
+
+	ui->log_del_btn = lv_button_create(log_bar);
+	lv_obj_set_size(ui->log_del_btn, ui->hidpi ? 96 : 62, lbh);
+	style_clean_box(ui->log_del_btn, p->tx_bg, p->border_softkey, 1, 2);
+	lv_obj_t *bdl = lv_label_create(ui->log_del_btn);
+	lv_label_set_text(bdl, "DEL");
+	lv_obj_set_style_text_font(bdl, ui->hidpi ? ui->met.font_small : ui->met.font_label, 0);
+	lv_obj_set_style_text_color(bdl, ui_col(0xFFFFFFu), 0);
+	lv_obj_center(bdl);
+	lv_obj_add_event_cb(ui->log_del_btn, on_log_del_btn, LV_EVENT_CLICKED, ui);
+
+	ui->log_list = lv_obj_create(ui->log_wrap);
+	lv_obj_set_width(ui->log_list, LV_PCT(100));
+	lv_obj_set_flex_grow(ui->log_list, 1);
+	style_clean_box(ui->log_list, p->bg_recessed, p->border_bezel, 1, 4);
+	lv_obj_set_flex_flow(ui->log_list, LV_FLEX_FLOW_COLUMN);
+	lv_obj_set_scroll_dir(ui->log_list, LV_DIR_VER);
+
+	/* CMD (OSK stays open on submit) */
 	ui->cmd_wrap = lv_obj_create(ui->screen);
 	style_clean_box(ui->cmd_wrap, p->bg_panel, p->border_bezel, 0, 4);
 	lv_obj_set_flex_flow(ui->cmd_wrap, LV_FLEX_FLOW_COLUMN);
+	lv_obj_clear_flag(ui->cmd_wrap, LV_OBJ_FLAG_SCROLLABLE);
+
 	lv_obj_t *crow = lv_obj_create(ui->cmd_wrap);
 	lv_obj_set_size(crow, LV_PCT(100), ui->hidpi ? 66 : 36);
 	style_clean_box(crow, p->bg_dock_hdr, p->border_bezel, 1, 2);
 	lv_obj_set_flex_flow(crow, LV_FLEX_FLOW_ROW);
 	lv_obj_set_flex_align(crow, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+	lv_obj_clear_flag(crow, LV_OBJ_FLAG_SCROLLABLE);
+
 	ui->cmd_ta = lv_textarea_create(crow);
-	lv_obj_set_size(ui->cmd_ta, LV_PCT(74), ui->hidpi ? 54 : 28);
-	lv_textarea_set_one_line(ui->cmd_ta, true);
+	lv_obj_set_flex_grow(ui->cmd_ta, 1);
+	style_textarea(ui->cmd_ta, ui, ui->hidpi ? 54 : 28);
 	lv_textarea_set_placeholder_text(ui->cmd_ta, "Command or CAT (e.g. ID;)");
+	bind_ta_osk(ui, ui->cmd_ta, "COMMAND / CAT", LV_KEYBOARD_MODE_TEXT_LOWER, true, submit_cmd_text);
+
 	lv_obj_t *cb = lv_button_create(crow);
 	lv_obj_set_size(cb, ui->hidpi ? 112 : 68, ui->hidpi ? 54 : 28);
 	style_clean_box(cb, p->bg_softkey_active, p->border_focus, 1, 2);
@@ -665,18 +1329,52 @@ static void build_modules(ui_console_t *ui)
 	lv_obj_center(cbl);
 	lv_obj_add_event_cb(cb, on_cmd_send, LV_EVENT_CLICKED, ui);
 
-	ui->cmd_log_lbl = lv_label_create(ui->cmd_wrap);
+	lv_obj_t *cmd_scroll = lv_obj_create(ui->cmd_wrap);
+	lv_obj_set_width(cmd_scroll, LV_PCT(100));
+	lv_obj_set_flex_grow(cmd_scroll, 1);
+	style_clean_box(cmd_scroll, p->bg_recessed, p->border_bezel, 1, 4);
+	lv_obj_set_scroll_dir(cmd_scroll, LV_DIR_VER);
+	ui->cmd_log_lbl = lv_label_create(cmd_scroll);
 	lv_obj_set_width(ui->cmd_log_lbl, LV_PCT(100));
 	lv_obj_set_style_text_font(ui->cmd_log_lbl, ui->met.font_small, 0);
 	lv_obj_set_style_text_color(ui->cmd_log_lbl, ui_col(p->fg_primary), 0);
-	lv_label_set_text(ui->cmd_log_lbl, "Console ready. Watchdog armed (5000 ms).");
+	lv_label_set_text(ui->cmd_log_lbl, ui->cmd_hist[0] ? ui->cmd_hist : "Console ready. Watchdog armed (5000 ms).");
 
-	/* SET — the ONLY place faceplate STYLE lives! */
+	/* SET */
 	ui->set_wrap = lv_obj_create(ui->screen);
 	style_clean_box(ui->set_wrap, p->bg_panel, p->border_bezel, 0, 6);
 	lv_obj_set_flex_flow(ui->set_wrap, LV_FLEX_FLOW_COLUMN);
 	lv_obj_set_scroll_dir(ui->set_wrap, LV_DIR_VER);
+	rebuild_set_tab(ui);
 
+	/* EXT — SWR Sweep & Diagnostics */
+	ui->ext_wrap = lv_obj_create(ui->screen);
+	style_clean_box(ui->ext_wrap, p->bg_panel, p->border_bezel, 0, 6);
+	lv_obj_set_flex_flow(ui->ext_wrap, LV_FLEX_FLOW_COLUMN);
+	lv_obj_set_scroll_dir(ui->ext_wrap, LV_DIR_VER);
+
+	make_hw_btn(ui->ext_wrap, NULL, "RUN SWR SWEEP",
+	            ui->hidpi ? 240 : 160, ui->hidpi ? 72 : 38, ui, false, on_swr_btn, ui);
+
+	ui->ext_swr_buf = (uint32_t *)calloc(UI_SWR_W * UI_SWR_H, sizeof(uint32_t));
+	ui->ext_swr_canvas = lv_canvas_create(ui->ext_wrap);
+	lv_canvas_set_buffer(ui->ext_swr_canvas, ui->ext_swr_buf, UI_SWR_W, UI_SWR_H, LV_COLOR_FORMAT_XRGB8888);
+	lv_obj_set_size(ui->ext_swr_canvas, UI_SWR_W, UI_SWR_H);
+
+	ui->ext_diag_lbl = lv_label_create(ui->ext_wrap);
+	lv_obj_set_width(ui->ext_diag_lbl, LV_PCT(100));
+	lv_obj_set_style_text_font(ui->ext_diag_lbl, ui->met.font_small, 0);
+	lv_obj_set_style_text_color(ui->ext_diag_lbl, ui_col(p->fg_primary), 0);
+	draw_swr_sweep(ui, ui->swr_count > 0 ? ui->swr_count : 0);
+}
+
+static void rebuild_set_tab(ui_console_t *ui)
+{
+	if (!ui || !ui->set_wrap) return;
+	const ui_palette_t *p = ui->pal;
+	lv_obj_clean(ui->set_wrap);
+
+	/* 1. Faceplate Style */
 	lv_obj_t *st_hdr = lv_label_create(ui->set_wrap);
 	lv_label_set_text(st_hdr, "FACEPLATE STYLE");
 	lv_obj_set_style_text_font(st_hdr, ui->met.font_label, 0);
@@ -688,11 +1386,12 @@ static void build_modules(ui_console_t *ui)
 	lv_obj_set_flex_flow(st_row, LV_FLEX_FLOW_ROW_WRAP);
 	static const char *st_names[3] = { "Icom TFT", "Daylight Field", "Night Ops" };
 	for (int i = 0; i < 3; i++) {
-		lv_obj_t *b = make_hw_btn(st_row, "STYLE", st_names[i], ui->hidpi ? 186 : 122, ui->met.tile_min_h, ui,
-		                          ui->style_id == (ui_style_id_t)i, on_style_pick, ui);
+		lv_obj_t *b = make_hw_btn(st_row, NULL, st_names[i], ui->hidpi ? 186 : 122,
+		                          ui->hidpi ? 72 : 44, ui, ui->style_id == (ui_style_id_t)i, on_style_pick, ui);
 		lv_obj_set_user_data(b, (void *)(intptr_t)i);
 	}
 
+	/* 2. Rig Backend Profile */
 	lv_obj_t *rig_hdr = lv_label_create(ui->set_wrap);
 	lv_label_set_text(rig_hdr, "RIG BACKEND PROFILE");
 	lv_obj_set_style_text_font(rig_hdr, ui->met.font_label, 0);
@@ -706,33 +1405,74 @@ static void build_modules(ui_console_t *ui)
 	for (int i = 0; i < 3; i++) {
 		bool act = (i == 0 && ui->caps.profile == RIG_PROFILE_QMX) ||
 		           (i == 1 && ui->caps.profile == RIG_PROFILE_SBITX);
-		lv_obj_t *b = make_hw_btn(rig_row, "RIG", r_names[i], ui->hidpi ? 186 : 122, ui->met.tile_min_h, ui,
-		                          act, on_rig_pick, ui);
+		lv_obj_t *b = make_hw_btn(rig_row, NULL, r_names[i], ui->hidpi ? 186 : 122,
+		                          ui->hidpi ? 72 : 44, ui, act, on_rig_pick, ui);
 		lv_obj_set_user_data(b, (void *)(intptr_t)i);
 	}
 
+	/* 3. Display & Docks */
 	lv_obj_t *dp_hdr = lv_label_create(ui->set_wrap);
-	lv_label_set_text(dp_hdr, "DISPLAY ERGONOMICS");
+	lv_label_set_text(dp_hdr, "DISPLAY & DOCKS");
 	lv_obj_set_style_text_font(dp_hdr, ui->met.font_label, 0);
 	lv_obj_set_style_text_color(dp_hdr, ui_col(p->fg_legend), 0);
-	make_hw_btn(ui->set_wrap, "TAB5 HI-DPI", ui->hidpi ? "ON (1280x720)" : "OFF (STD)",
-	            ui->hidpi ? 260 : 196, ui->met.tile_min_h, ui, ui->hidpi, on_hidpi_toggle, ui);
 
-	/* EXT — SWR Sweep & Diagnostics */
-	ui->ext_wrap = lv_obj_create(ui->screen);
-	style_clean_box(ui->ext_wrap, p->bg_panel, p->border_bezel, 0, 6);
-	lv_obj_set_flex_flow(ui->ext_wrap, LV_FLEX_FLOW_COLUMN);
-	lv_obj_t *swb = make_hw_btn(ui->ext_wrap, "ANTENNA", "RUN SWR SWEEP",
-	                            ui->hidpi ? 240 : 160, ui->hidpi ? 80 : 40, ui, false, on_swr_btn, ui);
-	(void)swb;
-	ui->ext_swr_buf = (uint32_t *)calloc(360 * 140, sizeof(uint32_t));
-	ui->ext_swr_canvas = lv_canvas_create(ui->ext_wrap);
-	lv_canvas_set_buffer(ui->ext_swr_canvas, ui->ext_swr_buf, 360, 140, LV_COLOR_FORMAT_XRGB8888);
-	lv_obj_set_size(ui->ext_swr_canvas, 360, 140);
-	ui->ext_diag_lbl = lv_label_create(ui->ext_wrap);
-	lv_obj_set_style_text_font(ui->ext_diag_lbl, ui->met.font_small, 0);
-	lv_obj_set_style_text_color(ui->ext_diag_lbl, ui_col(p->fg_primary), 0);
-	draw_swr_sweep(ui);
+	lv_obj_t *dp_row = lv_obj_create(ui->set_wrap);
+	lv_obj_set_size(dp_row, LV_PCT(100), LV_SIZE_CONTENT);
+	style_clean_box(dp_row, p->bg_panel, p->border_bezel, 0, 2);
+	lv_obj_set_flex_flow(dp_row, LV_FLEX_FLOW_ROW_WRAP);
+
+	make_hw_btn(dp_row, "TAB5 HI-DPI", ui->hidpi ? "ON (1280x720)" : "OFF (STD)",
+	            ui->hidpi ? 220 : 158, ui->hidpi ? 80 : 48, ui, ui->hidpi, on_hidpi_toggle, ui);
+	make_hw_btn(dp_row, "MOVE BTNS", ui->show_move_btns ? "ON" : "OFF",
+	            ui->hidpi ? 150 : 112, ui->hidpi ? 80 : 48, ui, ui->show_move_btns, on_move_btns_toggle, ui);
+	make_hw_btn(dp_row, "LAYOUT", "DEFAULTS",
+	            ui->hidpi ? 160 : 118, ui->hidpi ? 80 : 48, ui, false, on_reset_layout_btn, ui);
+
+	/* 4. Visible Modules */
+	lv_obj_t *mv_hdr = lv_label_create(ui->set_wrap);
+	lv_label_set_text(mv_hdr, "VISIBLE MODULES");
+	lv_obj_set_style_text_font(mv_hdr, ui->met.font_label, 0);
+	lv_obj_set_style_text_color(mv_hdr, ui_col(p->fg_legend), 0);
+
+	lv_obj_t *mv_row = lv_obj_create(ui->set_wrap);
+	lv_obj_set_size(mv_row, LV_PCT(100), LV_SIZE_CONTENT);
+	style_clean_box(mv_row, p->bg_panel, p->border_bezel, 0, 2);
+	lv_obj_set_flex_flow(mv_row, LV_FLEX_FLOW_ROW_WRAP);
+	for (int i = 0; i < UI_MOD_COUNT; i++) {
+		if (i == UI_MOD_SET) continue; /* SET always stays visible so user can recover */
+		bool vis = !ui->mod_hidden[i];
+		lv_obj_t *b = make_hw_btn(mv_row, NULL, g_mod_names[i], ui->hidpi ? 124 : 84,
+		                          ui->hidpi ? 64 : 38, ui, vis, on_mod_vis_toggle, ui);
+		lv_obj_set_user_data(b, (void *)(intptr_t)i);
+	}
+
+	/* 5. Top Bar Shortcuts */
+	lv_obj_t *tb_hdr = lv_label_create(ui->set_wrap);
+	lv_label_set_text(tb_hdr, "TOP BAR SHORTCUTS");
+	lv_obj_set_style_text_font(tb_hdr, ui->met.font_label, 0);
+	lv_obj_set_style_text_color(tb_hdr, ui_col(p->fg_legend), 0);
+
+	lv_obj_t *tb_row = lv_obj_create(ui->set_wrap);
+	lv_obj_set_size(tb_row, LV_PCT(100), LV_SIZE_CONTENT);
+	style_clean_box(tb_row, p->bg_panel, p->border_bezel, 0, 2);
+	lv_obj_set_flex_flow(tb_row, LV_FLEX_FLOW_ROW_WRAP);
+	int n_def = (int)(sizeof(g_default_top_items) / sizeof(g_default_top_items[0]));
+	for (int i = 0; i < n_def; i++) {
+		const char *id = g_default_top_items[i];
+		bool present = false;
+		for (int k = 0; k < ui->top_item_count; k++) {
+			if (!strcmp(ui->top_items[k], id)) { present = true; break; }
+		}
+		lv_obj_t *b = make_hw_btn(tb_row, NULL, top_item_label(ui, id), ui->hidpi ? 124 : 84,
+		                          ui->hidpi ? 64 : 38, ui, present, on_top_cfg_toggle, ui);
+		lv_obj_set_user_data(b, (void *)(intptr_t)i);
+	}
+
+	lv_obj_t *tip = lv_label_create(ui->set_wrap);
+	lv_obj_set_width(tip, LV_PCT(100));
+	lv_obj_set_style_text_font(tip, ui->met.font_label, 0);
+	lv_obj_set_style_text_color(tip, ui_col(p->fg_legend), 0);
+	lv_label_set_text(tip, "Tip: Long-press any softkey tile, tab, or top-bar button (~0.7s) to drag, reorder, copy to top bar, or drop down to remove.");
 }
 
 static lv_obj_t *mod_widget(ui_console_t *ui, ui_module_id_t mod)
@@ -753,16 +1493,20 @@ static lv_obj_t *mod_widget(ui_console_t *ui, ui_module_id_t mod)
 
 static void populate_deck(ui_console_t *ui, int deck_idx)
 {
-	if (!ui->deck_grid[deck_idx]) return;
+	if (!ui || deck_idx < 0 || deck_idx >= 3 || !ui->deck_grid[deck_idx]) return;
 	lv_obj_clean(ui->deck_grid[deck_idx]);
 	lv_obj_clean(ui->deck_picker_bar[deck_idx]);
 
 	uint8_t bit = (deck_idx == 0) ? UI_DECK_MAIN : ((deck_idx == 1) ? UI_DECK_DSPCW : UI_DECK_ALL);
-	const ui_tile_def_t *tiles[40];
-	int n = ui_tiles_for_deck(bit, &ui->caps, tiles, 40);
+	const ui_tile_def_t *tiles[UI_MAX_DECK_TILES];
+	int n = 0;
+	for (int i = 0; i < ui->deck_order_count[deck_idx] && n < UI_MAX_DECK_TILES; i++) {
+		const ui_tile_def_t *t = ui_tiles_find(ui->deck_order[deck_idx][i]);
+		if (t && (t->deck_mask & bit) && rig_has_cap(&ui->caps, t->cap))
+			tiles[n++] = t;
+	}
 	if (deck_idx == 0) ui->active_deck_tiles = n;
 
-	/* Inline flat picker options bar (no nested drawers!) */
 	if (ui->picker_tile && (ui->picker_tile->deck_mask & bit)) {
 		lv_obj_clear_flag(ui->deck_picker_bar[deck_idx], LV_OBJ_FLAG_HIDDEN);
 		for (int i = 0; i < ui->picker_tile->option_count; i++) {
@@ -795,32 +1539,64 @@ static void populate_deck(ui_console_t *ui, int deck_idx)
 		lv_obj_t *btn = make_hw_btn(ui->deck_grid[deck_idx], t->label, val,
 		                            tile_w, tile_h, ui, act, on_tile_click, ui);
 		lv_obj_set_user_data(btn, (void *)t);
+		lv_obj_add_event_cb(btn, on_tile_long_press, LV_EVENT_LONG_PRESSED, ui);
 	}
 }
 
 static void refresh_logs(ui_console_t *ui)
 {
-	if (!ui->log_table || !ui->backend || !ui->backend->ops->get_logs) return;
-	rig_qso_row_t rows[16];
-	int n = ui->backend->ops->get_logs(ui->backend, rows, 16);
-	lv_table_set_row_count(ui->log_table, (uint32_t)(n + 1));
-	lv_table_set_cell_value(ui->log_table, 0, 0, "CALL");
-	lv_table_set_cell_value(ui->log_table, 0, 1, "kHz");
-	lv_table_set_cell_value(ui->log_table, 0, 2, "MODE");
-	lv_table_set_cell_value(ui->log_table, 0, 3, "RST");
-	lv_table_set_cell_value(ui->log_table, 0, 4, "GRID");
-	for (int i = 0; i < n; i++) {
-		lv_table_set_cell_value(ui->log_table, (uint32_t)(i + 1), 0, rows[i].call);
-		lv_table_set_cell_value(ui->log_table, (uint32_t)(i + 1), 1, rows[i].freq_khz);
-		lv_table_set_cell_value(ui->log_table, (uint32_t)(i + 1), 2, rows[i].mode);
-		lv_table_set_cell_value(ui->log_table, (uint32_t)(i + 1), 3, rows[i].rst_sent);
-		lv_table_set_cell_value(ui->log_table, (uint32_t)(i + 1), 4, rows[i].grid);
+	if (!ui || !ui->log_list) return;
+	const ui_palette_t *p = ui->pal;
+	lv_obj_clean(ui->log_list);
+	ui->log_row_count = 0;
+	if (!ui->backend || !ui->backend->ops->get_logs) {
+		lv_obj_t *l = lv_label_create(ui->log_list);
+		lv_label_set_text(l, "Logbook unavailable on this backend.");
+		lv_obj_set_style_text_font(l, ui->met.font_small, 0);
+		lv_obj_set_style_text_color(l, ui_col(p->fg_legend), 0);
+		return;
+	}
+	ui->log_row_count = ui->backend->ops->get_logs(ui->backend, ui->log_rows, 32);
+	if (ui->log_row_count == 0) {
+		lv_obj_t *l = lv_label_create(ui->log_list);
+		lv_label_set_text(l, "No QSOs logged. Tap + NEW to add one.");
+		lv_obj_set_style_text_font(l, ui->met.font_small, 0);
+		lv_obj_set_style_text_color(l, ui_col(p->fg_legend), 0);
+		return;
+	}
+
+	bool found_sel = false;
+	for (int i = 0; i < ui->log_row_count; i++) {
+		if (ui->log_rows[i].id == ui->selected_log_id) found_sel = true;
+	}
+	if (!found_sel) ui->selected_log_id = ui->log_rows[0].id;
+
+	for (int i = 0; i < ui->log_row_count; i++) {
+		const rig_qso_row_t *r = &ui->log_rows[i];
+		bool sel = (r->id == ui->selected_log_id);
+		lv_obj_t *row = lv_button_create(ui->log_list);
+		lv_obj_set_size(row, LV_PCT(100), LV_SIZE_CONTENT);
+		style_clean_box(row, sel ? p->bg_softkey_active : p->bg_recessed,
+		                sel ? p->border_focus : p->border_bezel, sel ? 1 : 0, ui->hidpi ? 8 : 4);
+		lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+		lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+		lv_obj_clear_flag(row, LV_OBJ_FLAG_SCROLLABLE);
+
+		char line[160];
+		snprintf(line, sizeof(line), "%-8s  %8s  %-4s  %s/%s  %-4s  %s",
+		         r->call, r->freq_khz, r->mode, r->rst_sent, r->rst_rcvd, r->grid, r->comments);
+		lv_obj_t *l = lv_label_create(row);
+		lv_label_set_text(l, line);
+		lv_obj_set_style_text_font(l, ui->met.font_small, 0);
+		lv_obj_set_style_text_color(l, ui_col(sel ? 0xFFFFFFu : p->fg_primary), 0);
+		lv_obj_set_user_data(row, (void *)(intptr_t)r->id);
+		lv_obj_add_event_cb(row, on_log_row_click, LV_EVENT_CLICKED, ui);
 	}
 }
 
 static void refresh_digis(ui_console_t *ui)
 {
-	if (!ui->digi_list) return;
+	if (!ui || !ui->digi_list) return;
 	lv_obj_clean(ui->digi_list);
 	if (!ui->backend || !ui->backend->ops->get_decodes) {
 		lv_obj_t *l = lv_label_create(ui->digi_list);
@@ -829,41 +1605,62 @@ static void refresh_digis(ui_console_t *ui)
 		lv_obj_set_style_text_color(l, ui_col(ui->pal->fg_legend), 0);
 		return;
 	}
-	rig_decode_row_t dec[12];
-	int n = ui->backend->ops->get_decodes(ui->backend, dec, 12);
+	rig_decode_row_t dec[16];
+	int n = ui->backend->ops->get_decodes(ui->backend, dec, 16);
 	for (int i = 0; i < n; i++) {
-		char line[96];
-		snprintf(line, sizeof(line), "%s  %+3d  %4d  %s", dec[i].utc, (int)dec[i].snr_db, (int)dec[i].freq_hz, dec[i].text);
+		char line[112];
+		snprintf(line, sizeof(line), "%s  %+3d  %4d  %s",
+		         dec[i].utc, (int)dec[i].snr_db, (int)dec[i].freq_hz, dec[i].text);
 		lv_obj_t *l = lv_label_create(ui->digi_list);
 		lv_label_set_text(l, line);
 		lv_obj_set_style_text_font(l, ui->met.font_small, 0);
-		lv_obj_set_style_text_color(l, ui_col(dec[i].is_cq ? ui->pal->led_active : ui->pal->fg_primary), 0);
+		uint32_t col = dec[i].is_tx ? ui->pal->accent : (dec[i].is_cq ? ui->pal->led_active : ui->pal->fg_primary);
+		lv_obj_set_style_text_color(l, ui_col(col), 0);
 	}
 }
 
-static void draw_swr_sweep(ui_console_t *ui)
+static void draw_swr_sweep(ui_console_t *ui, int draw_count)
 {
-	if (!ui->ext_swr_buf) return;
-	const int w = 360, h = 140;
+	if (!ui || !ui->ext_swr_buf) return;
+	const int w = UI_SWR_W, h = UI_SWR_H;
 	const ui_palette_t *p = ui->pal;
 	uint32_t bg = 0xFF000000u | (p->pan_bg & 0xFFFFFFu);
 	uint32_t gr = 0xFF000000u | (p->pan_grid & 0xFFFFFFu);
 	uint32_t tr = 0xFF000000u | (p->pan_trace & 0xFFFFFFu);
+	uint32_t mk = 0xFF000000u | (p->led_active & 0xFFFFFFu);
+	uint32_t warn = 0xFF000000u | (p->meter_over_s9 & 0xFFFFFFu);
+
 	for (int y = 0; y < h; y++)
 		for (int x = 0; x < w; x++) ui->ext_swr_buf[y * w + x] = bg;
-	for (int g = 1; g < 5; g++) {
-		int gy = g * h / 5;
-		for (int x = 0; x < w; x++) ui->ext_swr_buf[gy * w + x] = gr;
+
+	/* Grid lines for SWR 1.0, 2.0, 3.0 (highlighted), 4.0, 5.0 */
+	for (int swr_i = 1; swr_i <= 5; swr_i++) {
+		int gy = h - 14 - (int)(((float)(swr_i - 1) / 4.0f) * (float)(h - 24));
+		if (gy < 0 || gy >= h) continue;
+		uint32_t gc = (swr_i == 3) ? warn : gr;
+		for (int x = 0; x < w; x++) {
+			if (swr_i == 3 && (x & 4)) continue;
+			ui->ext_swr_buf[gy * w + x] = gc;
+		}
 	}
-	rig_swr_point_t pts[41];
-	int n = (ui->backend && ui->backend->ops->swr_sweep)
-		? ui->backend->ops->swr_sweep(ui->backend, 7000000ULL, 7300000ULL, 21, pts, 41) : 0;
-	if (n >= 2) {
+
+	int n = draw_count;
+	if (n > ui->swr_count) n = ui->swr_count;
+	int min_idx = -1;
+	float min_swr = 99.0f;
+
+	if (ui->swr_count >= 2 && n >= 2) {
+		for (int i = 0; i < n; i++) {
+			if (ui->swr_pts[i].vswr < min_swr) {
+				min_swr = ui->swr_pts[i].vswr;
+				min_idx = i;
+			}
+		}
 		for (int i = 0; i < n - 1; i++) {
-			int x0 = i * (w - 1) / (n - 1);
-			int x1 = (i + 1) * (w - 1) / (n - 1);
-			int y0 = h - 10 - (int)((pts[i].vswr - 1.0f) / 4.0f * (float)(h - 20));
-			int y1 = h - 10 - (int)((pts[i + 1].vswr - 1.0f) / 4.0f * (float)(h - 20));
+			int x0 = 10 + i * (w - 20) / (ui->swr_count - 1);
+			int x1 = 10 + (i + 1) * (w - 20) / (ui->swr_count - 1);
+			int y0 = h - 14 - (int)((ui->swr_pts[i].vswr - 1.0f) / 4.0f * (float)(h - 24));
+			int y1 = h - 14 - (int)((ui->swr_pts[i + 1].vswr - 1.0f) / 4.0f * (float)(h - 24));
 			if (y0 < 2) y0 = 2; if (y0 > h - 3) y0 = h - 3;
 			if (y1 < 2) y1 = 2; if (y1 > h - 3) y1 = h - 3;
 			int steps = x1 - x0; if (steps < 1) steps = 1;
@@ -874,16 +1671,37 @@ static void draw_swr_sweep(ui_console_t *ui)
 				if (y + 1 < h) ui->ext_swr_buf[(y + 1) * w + x] = tr;
 			}
 		}
+		if (min_idx >= 0) {
+			int mx = 10 + min_idx * (w - 20) / (ui->swr_count - 1);
+			int my = h - 14 - (int)((min_swr - 1.0f) / 4.0f * (float)(h - 24));
+			if (my < 4) my = 4; if (my > h - 5) my = h - 5;
+			for (int dy = -4; dy <= 4; dy++)
+				for (int dx = -4; dx <= 4; dx++)
+					if (dx * dx + dy * dy <= 16)
+						ui->ext_swr_buf[(my + dy) * w + (mx + dx)] = mk;
+		}
 	}
+
 	if (ui->ext_swr_canvas) lv_obj_invalidate(ui->ext_swr_canvas);
 	if (ui->ext_diag_lbl) {
-		char diag[160];
-		snprintf(diag, sizeof(diag), "RIG: %s | CAT: %s | IQ: %s | SPAN: %d kHz | WD: %u ms",
-		         ui->caps.rig_label,
-		         ui->caps.cat_connected ? "OK" : "WAIT",
-		         ui->caps.iq_streaming ? "LIVE" : "IDLE",
-		         (int)(ui->caps.native_span_hz / 1000),
-		         ui->state.watchdog_ms);
+		char diag[192];
+		if (ui->swr_run_num > 0 && min_idx >= 0) {
+			double f_min_mhz = (double)ui->swr_pts[min_idx].freq_hz / 1e6;
+			double f_lo_mhz = (double)ui->swr_start_hz / 1e6;
+			double f_hi_mhz = (double)ui->swr_stop_hz / 1e6;
+			snprintf(diag, sizeof(diag),
+			         "%s #%d (%s %.2f-%.2fM): Min %.2f:1 @ %.3f MHz\nRIG: %s | CAT: %s | IQ: %s | WD: %u ms",
+			         ui->swr_sweeping ? "SWEEPING" : "SWEEP",
+			         ui->swr_run_num, ui->swr_band, f_lo_mhz, f_hi_mhz, min_swr, f_min_mhz,
+			         ui->caps.rig_label, ui->caps.cat_connected ? "OK" : "WAIT",
+			         ui->caps.iq_streaming ? "LIVE" : "IDLE", ui->state.watchdog_ms);
+		} else {
+			snprintf(diag, sizeof(diag),
+			         "Tap RUN SWR SWEEP to scan current band.\nRIG: %s | CAT: %s | IQ: %s | SPAN: %d kHz | WD: %u ms",
+			         ui->caps.rig_label, ui->caps.cat_connected ? "OK" : "WAIT",
+			         ui->caps.iq_streaming ? "LIVE" : "IDLE",
+			         (int)(ui->caps.native_span_hz / 1000), ui->state.watchdog_ms);
+		}
 		lv_label_set_text(ui->ext_diag_lbl, diag);
 	}
 }
@@ -935,18 +1753,71 @@ static void refresh_dynamic_labels(ui_console_t *ui)
 		char pinfo[48];
 		float span_khz = ui->pan ? (ui_panadapter_get_span(ui->pan) / 1000.0f) : 48.0f;
 		snprintf(pinfo, sizeof(pinfo), "%s  %dHz  %.1fk",
-		         ui->state.mode, (int)abs(ui->state.bw_high_hz - ui->state.bw_low_hz),
-		         span_khz);
+		         ui->state.mode, (int)abs(ui->state.bw_high_hz - ui->state.bw_low_hz), span_khz);
 		lv_label_set_text(ui->pan_info_lbl, pinfo);
 	}
 
-	/* Update TX / TUNE / MUTE LEDs & backgrounds */
-	lv_obj_set_style_bg_color(ui->btn_tx, ui_col(ui->state.tx && !ui->state.tune ? ui->pal->tx_bg : ui->pal->bg_softkey), 0);
-	lv_obj_set_style_bg_color(ui->btn_tune, ui_col(ui->state.tune ? ui->pal->tune_bg : ui->pal->bg_softkey), 0);
-	lv_obj_set_style_bg_color(ui->btn_mute, ui_col(ui->state.mute ? ui->pal->bg_softkey_active : ui->pal->bg_softkey), 0);
-	lv_obj_set_style_bg_color(ui->btn_dock_l, ui_col(ui->left_open ? ui->pal->bg_softkey_active : ui->pal->bg_softkey), 0);
-	lv_obj_set_style_bg_color(ui->btn_dock_r, ui_col(ui->right_open ? ui->pal->bg_softkey_active : ui->pal->bg_softkey), 0);
-	lv_obj_set_style_bg_color(ui->btn_dash, ui_col((!ui->left_open && !ui->right_open) ? ui->pal->bg_softkey_active : ui->pal->bg_softkey), 0);
+	const ui_palette_t *p = ui->pal;
+	set_btn_active_visual(ui->btn_dock_l, p,
+	                      ui->left_open ? p->bg_softkey_active : p->bg_softkey,
+	                      ui->left_open ? p->border_focus : p->border_softkey,
+	                      ui->left_open ? p->led_active : p->led_off,
+	                      ui->left_open ? 0xFFFFFFu : p->fg_primary);
+	set_btn_active_visual(ui->btn_dock_r, p,
+	                      ui->right_open ? p->bg_softkey_active : p->bg_softkey,
+	                      ui->right_open ? p->border_focus : p->border_softkey,
+	                      ui->right_open ? p->led_active : p->led_off,
+	                      ui->right_open ? 0xFFFFFFu : p->fg_primary);
+
+	for (int i = 0; i < ui->top_item_count; i++) {
+		lv_obj_t *b = ui->top_item_btns[i];
+		if (!b) continue;
+		const char *id = ui->top_items[i];
+		bool act = false;
+		uint32_t bg = p->bg_softkey;
+		uint32_t bd = p->border_softkey;
+		uint32_t led = p->led_off;
+		uint32_t fg = p->fg_primary;
+		if (!strcmp(id, "DASH")) {
+			act = (!ui->left_open && !ui->right_open);
+		} else if (!strcmp(id, "TX")) {
+			if (ui->state.tx && !ui->state.tune) { bg = p->tx_bg; bd = p->border_focus; led = 0xFFFFFFu; fg = 0xFFFFFFu; }
+		} else if (!strcmp(id, "TUNE")) {
+			if (ui->state.tune) { bg = p->tune_bg; bd = p->border_focus; led = 0xFFFFFFu; fg = 0xFFFFFFu; }
+		} else {
+			const char *tid = resolve_top_item_tile_id(ui, id);
+			const ui_tile_def_t *t = ui_tiles_find(tid);
+			if (t) act = ui_tile_is_active(t, &ui->state) || (ui->armed_tile == t);
+		}
+		if (act) { bg = p->bg_softkey_active; bd = p->border_focus; led = p->led_active; fg = 0xFFFFFFu; }
+		set_btn_active_visual(b, p, bg, bd, led, fg);
+	}
+}
+
+static void rebuild_top_strip(ui_console_t *ui)
+{
+	if (!ui || !ui->top_strip) return;
+	lv_obj_clean(ui->top_strip);
+	memset(ui->top_item_btns, 0, sizeof(ui->top_item_btns));
+
+	int32_t bw = ui->met.top_btn_w;
+	int32_t bh = ui->met.top_btn_h;
+	int32_t w_dk = ui->hidpi ? 74 : (bw * 3) / 4;
+
+	/* Pinned single-label L and R dock buttons */
+	ui->btn_dock_l = make_hw_btn(ui->top_strip, NULL, "L", w_dk, bh, ui, ui->left_open, on_toggle_dock_l, ui);
+	ui->btn_dock_r = make_hw_btn(ui->top_strip, NULL, "R", w_dk, bh, ui, ui->right_open, on_toggle_dock_r, ui);
+
+	for (int i = 0; i < ui->top_item_count; i++) {
+		const char *id = ui->top_items[i];
+		int32_t iw = top_item_width(ui, id);
+		lv_obj_t *b = make_hw_btn(ui->top_strip, NULL, top_item_label(ui, id),
+		                          iw, bh, ui, false, on_top_item_click, ui);
+		lv_obj_set_user_data(b, (void *)(intptr_t)i);
+		lv_obj_add_event_cb(b, on_top_item_long_press, LV_EVENT_LONG_PRESSED, ui);
+		ui->top_item_btns[i] = b;
+	}
+	refresh_dynamic_labels(ui);
 }
 
 static void build_dock_tabs(ui_console_t *ui, lv_obj_t *bar, bool is_left)
@@ -955,32 +1826,36 @@ static void build_dock_tabs(ui_console_t *ui, lv_obj_t *bar, bool is_left)
 	int8_t side = is_left ? 0 : 1;
 	ui_module_id_t active = is_left ? ui->left_active : ui->right_active;
 
-	for (int i = 0; i < UI_MOD_COUNT; i++) {
-		if (ui->mod_side[i] != side) continue;
-		bool act = ((ui_module_id_t)i == active);
+	for (int idx = 0; idx < UI_MOD_COUNT; idx++) {
+		ui_module_id_t m = ui->mod_order[idx];
+		if (ui->mod_side[m] != side || ui->mod_hidden[m]) continue;
+		bool act = (m == active);
 		lv_obj_t *tb = lv_button_create(bar);
 		lv_obj_set_size(tb, LV_SIZE_CONTENT, ui->met.tab_h - 8);
 		style_clean_box(tb, act ? ui->pal->bg_tab_active : ui->pal->bg_tab,
 		                act ? ui->pal->border_focus : ui->pal->border_bezel, 1, ui->hidpi ? 12 : 6);
 		lv_obj_t *tl = lv_label_create(tb);
-		lv_label_set_text(tl, g_mod_names[i]);
+		lv_label_set_text(tl, g_mod_names[m]);
 		lv_obj_set_style_text_font(tl, ui->hidpi ? ui->met.font_small : ui->met.font_label, 0);
 		lv_obj_set_style_text_color(tl, ui_col(act ? 0xFFFFFFu : ui->pal->fg_primary), 0);
 		lv_obj_center(tl);
-		lv_obj_set_user_data(tb, (void *)(intptr_t)i);
+		lv_obj_set_user_data(tb, (void *)(intptr_t)m);
 		lv_obj_add_event_cb(tb, on_tab_click, LV_EVENT_CLICKED, ui);
+		lv_obj_add_event_cb(tb, on_tab_long_press, LV_EVENT_LONG_PRESSED, ui);
 	}
 
-	/* MOVE & CLOSE controls */
-	lv_obj_t *mv = lv_button_create(bar);
-	lv_obj_set_size(mv, LV_SIZE_CONTENT, ui->met.tab_h - 8);
-	style_clean_box(mv, ui->pal->bg_softkey, ui->pal->border_softkey, 1, ui->hidpi ? 10 : 5);
-	lv_obj_t *ml = lv_label_create(mv);
-	lv_label_set_text(ml, is_left ? "MOVE>" : "<MOVE");
-	lv_obj_set_style_text_font(ml, ui->hidpi ? ui->met.font_small : ui->met.font_label, 0);
-	lv_obj_set_style_text_color(ml, ui_col(ui->pal->fg_legend), 0);
-	lv_obj_center(ml);
-	lv_obj_add_event_cb(mv, is_left ? on_move_right : on_move_left, LV_EVENT_CLICKED, ui);
+	if (ui->show_move_btns) {
+		lv_obj_t *mv = lv_button_create(bar);
+		lv_obj_set_size(mv, LV_SIZE_CONTENT, ui->met.tab_h - 8);
+		style_clean_box(mv, ui->pal->bg_softkey, ui->pal->border_softkey, 1, ui->hidpi ? 10 : 5);
+		lv_obj_t *ml = lv_label_create(mv);
+		lv_label_set_text(ml, is_left ? "MOVE>" : "<MOVE");
+		lv_obj_set_style_text_font(ml, ui->hidpi ? ui->met.font_small : ui->met.font_label, 0);
+		lv_obj_set_style_text_color(ml, ui_col(ui->pal->fg_legend), 0);
+		lv_obj_center(ml);
+		lv_obj_set_user_data(mv, (void *)(intptr_t)-1);
+		lv_obj_add_event_cb(mv, is_left ? on_move_right : on_move_left, LV_EVENT_CLICKED, ui);
+	}
 
 	lv_obj_t *cl = lv_button_create(bar);
 	lv_obj_set_size(cl, ui->met.tab_h - 8, ui->met.tab_h - 8);
@@ -990,6 +1865,7 @@ static void build_dock_tabs(ui_console_t *ui, lv_obj_t *bar, bool is_left)
 	lv_obj_set_style_text_font(xl, ui->hidpi ? ui->met.font_small : ui->met.font_label, 0);
 	lv_obj_set_style_text_color(xl, ui_col(ui->pal->fg_primary), 0);
 	lv_obj_center(xl);
+	lv_obj_set_user_data(cl, (void *)(intptr_t)-1);
 	lv_obj_add_event_cb(cl, is_left ? on_close_left : on_close_right, LV_EVENT_CLICKED, ui);
 }
 
@@ -1005,24 +1881,75 @@ static void rebuild_layout(ui_console_t *ui)
 	int32_t body_h = ui->h - ui->met.top_bar_h - ui->met.pad * 2;
 	lv_obj_set_pos(ui->body, ui->met.pad, ui->met.top_bar_h + ui->met.pad);
 	lv_obj_set_size(ui->body, ui->w - ui->met.pad * 2, body_h);
+	int32_t pan_chrome_h = ui->met.pan_bar_h + 8;
 
 	bool show_dash = (!ui->left_open && !ui->right_open);
 	if (show_dash) {
 		lv_obj_add_flag(ui->dock_left, LV_OBJ_FLAG_HIDDEN);
 		lv_obj_add_flag(ui->dock_right, LV_OBJ_FLAG_HIDDEN);
 		lv_obj_clear_flag(ui->dashboard, LV_OBJ_FLAG_HIDDEN);
-		lv_obj_set_size(ui->dashboard, ui->w - ui->met.pad * 2, body_h);
-		lv_obj_clean(ui->dash_grid);
+		int32_t dw = ui->w - ui->met.pad * 2;
+		lv_obj_set_size(ui->dashboard, dw, body_h);
+
+		lv_obj_clean(ui->dash_bar);
+		int32_t bar_h = ui->hidpi ? 58 : 34;
+		lv_obj_set_size(ui->dash_bar, LV_PCT(100), bar_h);
+
+		int active_n = 0;
+		ui_module_id_t active_mods[UI_MOD_COUNT];
 		for (int i = 0; i < UI_MOD_COUNT; i++) {
-			lv_obj_t *cb = make_hw_btn(ui->dash_grid, "CARD", g_mod_names[i], ui->hidpi ? 164 : 106, ui->met.tile_min_h,
-			                           ui, ui->dash_cards[i], on_dash_toggle_card, ui);
-			lv_obj_set_user_data(cb, (void *)(intptr_t)i);
+			ui_module_id_t m = ui->mod_order[i];
+			if (ui->mod_hidden[m]) continue;
+			lv_obj_t *cb = make_hw_btn(ui->dash_bar, NULL, g_mod_names[m],
+			                           ui->hidpi ? 116 : 76, bar_h - 6, ui,
+			                           ui->dash_cards[m], on_dash_toggle_card, ui);
+			lv_obj_set_user_data(cb, (void *)(intptr_t)m);
+			if (ui->dash_cards[m]) active_mods[active_n++] = m;
 		}
+
+		lv_obj_clean(ui->dash_stage);
+		int32_t stage_w = dw - 10;
+		int32_t stage_h = body_h - bar_h - 14;
+		lv_obj_set_size(ui->dash_stage, stage_w, stage_h);
+
+		if (active_n == 0) {
+			lv_obj_t *hint = lv_label_create(ui->dash_stage);
+			lv_label_set_text(hint, "Select one or more widgets above, or tap L / R to reopen docks.");
+			lv_obj_set_style_text_font(hint, ui->met.font_small, 0);
+			lv_obj_set_style_text_color(hint, ui_col(ui->pal->fg_legend), 0);
+		} else {
+			int cols = (active_n == 1) ? 1 : 2;
+			int rows = (active_n + cols - 1) / cols;
+			int vis_rows = (rows > 2) ? 2 : rows;
+			int32_t cw = (cols == 1) ? (stage_w - 4) : ((stage_w - ui->met.gap - 4) / 2);
+			int32_t ch = (stage_h - ui->met.gap * (vis_rows - 1) - 4) / vis_rows;
+			if (ch < 160) ch = 160;
+			for (int i = 0; i < active_n; i++) {
+				ui_module_id_t m = active_mods[i];
+				lv_obj_t *mw = mod_widget(ui, m);
+				lv_obj_set_parent(mw, ui->dash_stage);
+				lv_obj_clear_flag(mw, LV_OBJ_FLAG_HIDDEN);
+				lv_obj_set_size(mw, cw, ch);
+				lv_obj_set_style_border_width(mw, 1, 0);
+				if (m == UI_MOD_PAN && ui->pan)
+					ui_panadapter_resize(ui->pan, cw - 10, ch - pan_chrome_h);
+			}
+		}
+
+		for (int d = 0; d < 3; d++) populate_deck(ui, d);
+		refresh_logs(ui);
+		refresh_digis(ui);
 		refresh_dynamic_labels(ui);
+		lv_obj_move_foreground(ui->focus_overlay);
+		lv_obj_move_foreground(ui->keypad_overlay);
+		lv_obj_move_foreground(ui->log_modal);
 		return;
 	}
 
 	lv_obj_add_flag(ui->dashboard, LV_OBJ_FLAG_HIDDEN);
+	if (ui->left_open) ensure_active_dock_valid(ui, true);
+	if (ui->right_open) ensure_active_dock_valid(ui, false);
+
 	int32_t avail_w = ui->w - ui->met.pad * 2;
 	int32_t lw = 0, rw = 0;
 	if (ui->left_open && ui->right_open) {
@@ -1031,10 +1958,9 @@ static void rebuild_layout(ui_console_t *ui)
 		rw = avail_w - lw - ui->met.gap;
 	} else if (ui->left_open) {
 		lw = avail_w;
-	} else {
+	} else if (ui->right_open) {
 		rw = avail_w;
 	}
-	int32_t pan_chrome_h = ui->met.pan_bar_h + ui->met.pan_spots_h + 12;
 
 	if (ui->left_open) {
 		lv_obj_clear_flag(ui->dock_left, LV_OBJ_FLAG_HIDDEN);
@@ -1046,6 +1972,7 @@ static void rebuild_layout(ui_console_t *ui)
 		int32_t ch = body_h - ui->met.tab_h - 6;
 		lv_obj_set_size(ui->cont_left, lw - 2, ch);
 		lv_obj_set_size(aw, lw - 4, ch - 2);
+		lv_obj_set_style_border_width(aw, 0, 0);
 		if (ui->left_active == UI_MOD_PAN && ui->pan)
 			ui_panadapter_resize(ui->pan, lw - 10, ch - pan_chrome_h);
 	} else {
@@ -1062,6 +1989,7 @@ static void rebuild_layout(ui_console_t *ui)
 		int32_t ch = body_h - ui->met.tab_h - 6;
 		lv_obj_set_size(ui->cont_right, rw - 2, ch);
 		lv_obj_set_size(aw, rw - 4, ch - 2);
+		lv_obj_set_style_border_width(aw, 0, 0);
 		if (ui->right_active == UI_MOD_PAN && ui->pan)
 			ui_panadapter_resize(ui->pan, rw - 10, ch - pan_chrome_h);
 	} else {
@@ -1074,11 +2002,144 @@ static void rebuild_layout(ui_console_t *ui)
 	refresh_dynamic_labels(ui);
 	lv_obj_move_foreground(ui->focus_overlay);
 	lv_obj_move_foreground(ui->keypad_overlay);
+	lv_obj_move_foreground(ui->log_modal);
+	if (ui->osk && ui_osk_is_open(ui->osk))
+		lv_obj_move_foreground(ui_osk_root(ui->osk));
+}
+
+static void build_log_modal(ui_console_t *ui)
+{
+	const ui_palette_t *p = ui->pal;
+	int32_t mw = ui->hidpi ? 460 : 320;
+	int32_t fh = ui->hidpi ? 52 : 30;
+
+	ui->log_modal = lv_obj_create(ui->screen);
+	lv_obj_set_size(ui->log_modal, mw, LV_SIZE_CONTENT);
+	lv_obj_center(ui->log_modal);
+	style_clean_box(ui->log_modal, p->bg_dock_hdr, p->border_focus, 2, 8);
+	lv_obj_set_flex_flow(ui->log_modal, LV_FLEX_FLOW_COLUMN);
+	lv_obj_set_style_pad_gap(ui->log_modal, 5, 0);
+	lv_obj_clear_flag(ui->log_modal, LV_OBJ_FLAG_SCROLLABLE);
+	lv_obj_add_flag(ui->log_modal, LV_OBJ_FLAG_HIDDEN | LV_OBJ_FLAG_FLOATING);
+
+	lv_obj_t *hdr = lv_obj_create(ui->log_modal);
+	lv_obj_set_size(hdr, LV_PCT(100), ui->hidpi ? 48 : 30);
+	style_clean_box(hdr, p->bg_panel, p->border_bezel, 1, 4);
+	lv_obj_set_flex_flow(hdr, LV_FLEX_FLOW_ROW);
+	lv_obj_set_flex_align(hdr, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+	lv_obj_clear_flag(hdr, LV_OBJ_FLAG_SCROLLABLE);
+	ui->log_modal_title = lv_label_create(hdr);
+	lv_label_set_text(ui->log_modal_title, "NEW QSO");
+	lv_obj_set_style_text_font(ui->log_modal_title, ui->met.font_small, 0);
+	lv_obj_set_style_text_color(ui->log_modal_title, ui_col(p->accent), 0);
+
+	lv_obj_t *xb = lv_button_create(hdr);
+	lv_obj_set_size(xb, ui->hidpi ? 48 : 30, ui->hidpi ? 40 : 24);
+	style_clean_box(xb, p->tx_bg, p->border_softkey, 1, 0);
+	lv_obj_t *xl = lv_label_create(xb);
+	lv_label_set_text(xl, LV_SYMBOL_CLOSE);
+	lv_obj_set_style_text_color(xl, ui_col(0xFFFFFFu), 0);
+	lv_obj_center(xl);
+	lv_obj_add_event_cb(xb, on_log_modal_cancel, LV_EVENT_CLICKED, ui);
+
+	ui->log_ta_call = lv_textarea_create(ui->log_modal);
+	lv_obj_set_width(ui->log_ta_call, LV_PCT(100));
+	style_textarea(ui->log_ta_call, ui, fh);
+	lv_textarea_set_placeholder_text(ui->log_ta_call, "Callsign (e.g. K7ABC)");
+	bind_ta_osk(ui, ui->log_ta_call, "LOG: CALLSIGN", LV_KEYBOARD_MODE_TEXT_UPPER, false, submit_log_field);
+
+	lv_obj_t *rst_row = lv_obj_create(ui->log_modal);
+	lv_obj_set_size(rst_row, LV_PCT(100), LV_SIZE_CONTENT);
+	style_clean_box(rst_row, p->bg_dock_hdr, p->bg_dock_hdr, 0, 0);
+	lv_obj_set_flex_flow(rst_row, LV_FLEX_FLOW_ROW);
+	lv_obj_set_style_pad_gap(rst_row, 4, 0);
+
+	ui->log_ta_rst_s = lv_textarea_create(rst_row);
+	lv_obj_set_flex_grow(ui->log_ta_rst_s, 1);
+	style_textarea(ui->log_ta_rst_s, ui, fh);
+	lv_textarea_set_placeholder_text(ui->log_ta_rst_s, "RST S");
+	bind_ta_osk(ui, ui->log_ta_rst_s, "LOG: RST SENT", LV_KEYBOARD_MODE_TEXT_UPPER, false, submit_log_field);
+
+	ui->log_ta_rst_r = lv_textarea_create(rst_row);
+	lv_obj_set_flex_grow(ui->log_ta_rst_r, 1);
+	style_textarea(ui->log_ta_rst_r, ui, fh);
+	lv_textarea_set_placeholder_text(ui->log_ta_rst_r, "RST R");
+	bind_ta_osk(ui, ui->log_ta_rst_r, "LOG: RST RCVD", LV_KEYBOARD_MODE_TEXT_UPPER, false, submit_log_field);
+
+	ui->log_ta_grid = lv_textarea_create(rst_row);
+	lv_obj_set_flex_grow(ui->log_ta_grid, 1);
+	style_textarea(ui->log_ta_grid, ui, fh);
+	lv_textarea_set_placeholder_text(ui->log_ta_grid, "Grid");
+	bind_ta_osk(ui, ui->log_ta_grid, "LOG: GRID", LV_KEYBOARD_MODE_TEXT_UPPER, false, submit_log_field);
+
+	ui->log_ta_notes = lv_textarea_create(ui->log_modal);
+	lv_obj_set_width(ui->log_ta_notes, LV_PCT(100));
+	style_textarea(ui->log_ta_notes, ui, fh);
+	lv_textarea_set_placeholder_text(ui->log_ta_notes, "Notes / comments");
+	bind_ta_osk(ui, ui->log_ta_notes, "LOG: NOTES", LV_KEYBOARD_MODE_TEXT_LOWER, false, submit_log_field);
+
+	lv_obj_t *btns = lv_obj_create(ui->log_modal);
+	lv_obj_set_size(btns, LV_PCT(100), ui->hidpi ? 58 : 34);
+	style_clean_box(btns, p->bg_dock_hdr, p->bg_dock_hdr, 0, 0);
+	lv_obj_set_flex_flow(btns, LV_FLEX_FLOW_ROW);
+	lv_obj_set_flex_align(btns, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+	lv_obj_set_style_pad_gap(btns, 6, 0);
+
+	int32_t bh = ui->hidpi ? 50 : 30;
+	lv_obj_t *bsave = lv_button_create(btns);
+	lv_obj_set_flex_grow(bsave, 1);
+	lv_obj_set_height(bsave, bh);
+	style_clean_box(bsave, p->bg_softkey_active, p->border_focus, 1, 2);
+	lv_obj_t *bsl = lv_label_create(bsave);
+	lv_label_set_text(bsl, "SAVE");
+	lv_obj_set_style_text_font(bsl, ui->met.font_small, 0);
+	lv_obj_set_style_text_color(bsl, ui_col(0xFFFFFFu), 0);
+	lv_obj_center(bsl);
+	lv_obj_add_event_cb(bsave, on_log_modal_save, LV_EVENT_CLICKED, ui);
+
+	ui->log_modal_del = lv_button_create(btns);
+	lv_obj_set_size(ui->log_modal_del, ui->hidpi ? 100 : 68, bh);
+	style_clean_box(ui->log_modal_del, p->tx_bg, p->border_softkey, 1, 2);
+	lv_obj_t *bdl = lv_label_create(ui->log_modal_del);
+	lv_label_set_text(bdl, "DELETE");
+	lv_obj_set_style_text_font(bdl, ui->met.font_small, 0);
+	lv_obj_set_style_text_color(bdl, ui_col(0xFFFFFFu), 0);
+	lv_obj_center(bdl);
+	lv_obj_add_event_cb(ui->log_modal_del, on_log_del_btn, LV_EVENT_CLICKED, ui);
+
+	lv_obj_t *bcanc = lv_button_create(btns);
+	lv_obj_set_flex_grow(bcanc, 1);
+	lv_obj_set_height(bcanc, bh);
+	style_clean_box(bcanc, p->bg_softkey, p->border_softkey, 1, 2);
+	lv_obj_t *bcl = lv_label_create(bcanc);
+	lv_label_set_text(bcl, "CANCEL");
+	lv_obj_set_style_text_font(bcl, ui->met.font_small, 0);
+	lv_obj_set_style_text_color(bcl, ui_col(p->fg_primary), 0);
+	lv_obj_center(bcl);
+	lv_obj_add_event_cb(bcanc, on_log_modal_cancel, LV_EVENT_CLICKED, ui);
 }
 
 static void build_chrome(ui_console_t *ui)
 {
 	lv_obj_clean(ui->screen);
+	ui->pan_info_lbl = NULL;
+	ui->pan_wrap = NULL;
+	ui->pan_toolbar = NULL;
+	ui->digi_list = NULL;
+	ui->digi_ta = NULL;
+	ui->log_list = NULL;
+	ui->cmd_ta = NULL;
+	ui->cmd_log_lbl = NULL;
+	ui->set_wrap = NULL;
+	ui->ext_swr_canvas = NULL;
+	ui->ext_diag_lbl = NULL;
+	ui->focus_overlay = NULL;
+	ui->keypad_overlay = NULL;
+	ui->log_modal = NULL;
+	ui->drag_ghost = NULL;
+	ui->drag_trash = NULL;
+	memset(ui->top_item_btns, 0, sizeof(ui->top_item_btns));
+	ui->osk_bind_count = 0;
 	ui->pal = ui_theme_get(ui->style_id);
 	ui_metrics_compute(&ui->met, ui->w, ui->h, ui->hidpi);
 
@@ -1086,7 +2147,7 @@ static void build_chrome(ui_console_t *ui)
 	lv_obj_set_style_bg_opa(ui->screen, LV_OPA_COVER, 0);
 	lv_obj_clear_flag(ui->screen, LV_OBJ_FLAG_SCROLLABLE);
 
-	/* TOP TRANSCEIVER CLUSTER (NO STYLE button in top bar!) */
+	/* TOP TRANSCEIVER CLUSTER */
 	ui->top_bar = lv_obj_create(ui->screen);
 	lv_obj_set_pos(ui->top_bar, 0, 0);
 	lv_obj_set_size(ui->top_bar, ui->w, ui->met.top_bar_h);
@@ -1128,7 +2189,7 @@ static void build_chrome(ui_console_t *ui)
 	/* Sweeping-needle Analog S-Meter */
 	ui->smeter = ui_smeter_create(ui->top_bar, ui->met.smeter_w, ui->met.smeter_h, ui->pal);
 
-	/* Compact customizable top strip (L, R, DASH, TUNE, TX, MUTE, AF, IF/RF) */
+	/* Single-label customizable top strip */
 	ui->top_strip = lv_obj_create(ui->top_bar);
 	int32_t strip_w = ui->w - ui->met.vfo_w - ui->met.smeter_w - ui->met.pad * 6;
 	lv_obj_set_size(ui->top_strip, strip_w, ui->met.top_bar_h - ui->met.pad * 2);
@@ -1137,22 +2198,9 @@ static void build_chrome(ui_console_t *ui)
 	lv_obj_set_flex_align(ui->top_strip, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 	lv_obj_set_scroll_dir(ui->top_strip, LV_DIR_HOR);
 	lv_obj_set_style_pad_gap(ui->top_strip, ui->hidpi ? 4 : 3, 0);
+	rebuild_top_strip(ui);
 
-	int32_t bw = ui->met.top_btn_w;
-	int32_t bh = ui->met.top_btn_h;
-	int32_t w_dk = ui->hidpi ? 74 : (bw * 3) / 4;
-	int32_t w_vr = ui->hidpi ? 82 : (bw * 5) / 6;
-	ui->btn_dock_l = make_hw_btn(ui->top_strip, "DK", "L",    w_dk, bh, ui, ui->left_open, on_toggle_dock_l, ui);
-	ui->btn_dock_r = make_hw_btn(ui->top_strip, "DK", "R",    w_dk, bh, ui, ui->right_open, on_toggle_dock_r, ui);
-	ui->btn_dash   = make_hw_btn(ui->top_strip, "VW", "DASH", bw,   bh, ui, false, on_toggle_dash, ui);
-	ui->btn_tune   = make_hw_btn(ui->top_strip, "CW", "TUNE", bw,   bh, ui, false, on_tune_btn, ui);
-	ui->btn_tx     = make_hw_btn(ui->top_strip, "RF", "TX",   bw,   bh, ui, false, on_tx_btn, ui);
-	ui->btn_mute   = make_hw_btn(ui->top_strip, "SP", "MUTE", bw,   bh, ui, false, on_mute_btn, ui);
-	ui->btn_af     = make_hw_btn(ui->top_strip, "VR", "AF",   w_vr, bh, ui, false, on_af_btn, ui);
-	const char *gain_lbl = rig_has_cap(&ui->caps, RIG_CAP_RF_GAIN) ? "RF" : "IF";
-	ui->btn_gain   = make_hw_btn(ui->top_strip, "GN", gain_lbl, w_vr, bh, ui, false, on_gain_btn, ui);
-
-	/* Body holding Left/Right IDE docks & Custom Dashboard */
+	/* Body holding Left/Right IDE docks & Live Custom Dashboard */
 	ui->body = lv_obj_create(ui->screen);
 	style_clean_box(ui->body, ui->pal->bg_panel, ui->pal->bg_panel, 0, 0);
 	lv_obj_set_flex_flow(ui->body, LV_FLEX_FLOW_ROW);
@@ -1185,23 +2233,31 @@ static void build_chrome(ui_console_t *ui)
 	style_clean_box(ui->cont_right, ui->pal->bg_panel, ui->pal->bg_panel, 0, 0);
 	lv_obj_clear_flag(ui->cont_right, LV_OBJ_FLAG_SCROLLABLE);
 
+	/* Live Custom Dashboard (widget selector bar + live widget stage) */
 	ui->dashboard = lv_obj_create(ui->body);
-	style_clean_box(ui->dashboard, ui->pal->bg_panel, ui->pal->border_bezel, 1, 8);
+	style_clean_box(ui->dashboard, ui->pal->bg_panel, ui->pal->border_bezel, 1, 4);
 	lv_obj_set_flex_flow(ui->dashboard, LV_FLEX_FLOW_COLUMN);
-	lv_obj_t *dh = lv_label_create(ui->dashboard);
-	lv_label_set_text(dh, "CUSTOM WIDGET DASHBOARD  (Toggle cards or reopen L / R docks)");
-	lv_obj_set_style_text_font(dh, ui->met.font_small, 0);
-	lv_obj_set_style_text_color(dh, ui_col(ui->pal->fg_legend), 0);
-	ui->dash_grid = lv_obj_create(ui->dashboard);
-	lv_obj_set_size(ui->dash_grid, LV_PCT(100), LV_SIZE_CONTENT);
-	style_clean_box(ui->dash_grid, ui->pal->bg_recessed, ui->pal->border_bezel, 1, 6);
-	lv_obj_set_flex_flow(ui->dash_grid, LV_FLEX_FLOW_ROW_WRAP);
+	lv_obj_set_style_pad_gap(ui->dashboard, 4, 0);
+	lv_obj_clear_flag(ui->dashboard, LV_OBJ_FLAG_SCROLLABLE);
+
+	ui->dash_bar = lv_obj_create(ui->dashboard);
+	style_clean_box(ui->dash_bar, ui->pal->bg_dock_hdr, ui->pal->border_bezel, 1, 2);
+	lv_obj_set_flex_flow(ui->dash_bar, LV_FLEX_FLOW_ROW);
+	lv_obj_set_flex_align(ui->dash_bar, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+	lv_obj_set_scroll_dir(ui->dash_bar, LV_DIR_HOR);
+	lv_obj_set_style_pad_gap(ui->dash_bar, 4, 0);
+
+	ui->dash_stage = lv_obj_create(ui->dashboard);
+	style_clean_box(ui->dash_stage, ui->pal->bg_recessed, ui->pal->border_bezel, 0, 2);
+	lv_obj_set_flex_flow(ui->dash_stage, LV_FLEX_FLOW_ROW_WRAP);
+	lv_obj_set_style_pad_gap(ui->dash_stage, ui->met.gap, 0);
+	lv_obj_set_scroll_dir(ui->dash_stage, LV_DIR_VER);
 	lv_obj_add_flag(ui->dashboard, LV_OBJ_FLAG_HIDDEN);
 
 	/* Modules */
 	build_modules(ui);
 
-	/* Contextual Overlay FOCUS Strip (floats cleanly with ZERO reflow!) */
+	/* Contextual Overlay FOCUS Strip */
 	ui->focus_overlay = lv_obj_create(ui->screen);
 	lv_obj_set_pos(ui->focus_overlay, 12, ui->h - ui->met.focus_h - 8);
 	lv_obj_set_size(ui->focus_overlay, ui->w - 24, ui->met.focus_h);
@@ -1265,47 +2321,105 @@ static void build_chrome(ui_console_t *ui)
 	lv_obj_set_size(xb, ui->hidpi ? 78 : 38, fbtn_h);
 	style_clean_box(xb, ui->pal->tx_bg, ui->pal->border_softkey, 1, 0);
 	lv_obj_t *xl = lv_label_create(xb);
-	lv_label_set_text(xl, "X");
+	lv_label_set_text(xl, LV_SYMBOL_CLOSE);
 	lv_obj_set_style_text_font(xl, ui->hidpi ? ui->met.font_value : ui->met.font_small, 0);
 	lv_obj_set_style_text_color(xl, ui_col(0xFFFFFFu), 0);
 	lv_obj_center(xl);
 	lv_obj_add_event_cb(xb, on_focus_close, LV_EVENT_CLICKED, ui);
 
-	/* Direct Frequency Keypad Overlay */
+	/* Direct Frequency Keypad Overlay with explicit Close X and CANCEL buttons */
 	ui->keypad_overlay = lv_obj_create(ui->screen);
-	lv_obj_set_size(ui->keypad_overlay, ui->hidpi ? 430 : 260, ui->hidpi ? 460 : 290);
+	lv_obj_set_size(ui->keypad_overlay, ui->hidpi ? 430 : 272, ui->hidpi ? 490 : 316);
 	lv_obj_center(ui->keypad_overlay);
 	style_clean_box(ui->keypad_overlay, ui->pal->bg_dock_hdr, ui->pal->border_focus, 2, 8);
 	lv_obj_set_flex_flow(ui->keypad_overlay, LV_FLEX_FLOW_COLUMN);
+	lv_obj_set_style_pad_gap(ui->keypad_overlay, 6, 0);
+	lv_obj_clear_flag(ui->keypad_overlay, LV_OBJ_FLAG_SCROLLABLE);
 	lv_obj_add_flag(ui->keypad_overlay, LV_OBJ_FLAG_HIDDEN | LV_OBJ_FLAG_FLOATING);
 
-	ui->keypad_disp = lv_label_create(ui->keypad_overlay);
-	lv_obj_set_width(ui->keypad_disp, LV_PCT(100));
+	lv_obj_t *kp_hdr = lv_obj_create(ui->keypad_overlay);
+	lv_obj_set_size(kp_hdr, LV_PCT(100), ui->hidpi ? 52 : 34);
+	style_clean_box(kp_hdr, ui->pal->bg_recessed, ui->pal->border_bezel, 1, 4);
+	lv_obj_set_flex_flow(kp_hdr, LV_FLEX_FLOW_ROW);
+	lv_obj_set_flex_align(kp_hdr, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+	lv_obj_clear_flag(kp_hdr, LV_OBJ_FLAG_SCROLLABLE);
+
+	ui->keypad_disp = lv_label_create(kp_hdr);
+	lv_obj_set_flex_grow(ui->keypad_disp, 1);
 	lv_label_set_text(ui->keypad_disp, "Enter kHz / MHz");
 	lv_obj_set_style_text_font(ui->keypad_disp, ui->met.font_value, 0);
 	lv_obj_set_style_text_color(ui->keypad_disp, ui_col(ui->pal->fg_vfo), 0);
 
+	lv_obj_t *kp_x = lv_button_create(kp_hdr);
+	lv_obj_set_size(kp_x, ui->hidpi ? 48 : 30, ui->hidpi ? 42 : 26);
+	style_clean_box(kp_x, ui->pal->tx_bg, ui->pal->border_softkey, 1, 0);
+	lv_obj_t *kpxl = lv_label_create(kp_x);
+	lv_label_set_text(kpxl, LV_SYMBOL_CLOSE);
+	lv_obj_set_style_text_color(kpxl, ui_col(0xFFFFFFu), 0);
+	lv_obj_center(kpxl);
+	lv_obj_add_event_cb(kp_x, on_keypad_close, LV_EVENT_CLICKED, ui);
+
 	lv_obj_t *kg = lv_obj_create(ui->keypad_overlay);
 	lv_obj_set_size(kg, LV_PCT(100), LV_SIZE_CONTENT);
 	style_clean_box(kg, ui->pal->bg_panel, ui->pal->border_bezel, 1, ui->hidpi ? 6 : 4);
-	lv_obj_set_style_pad_gap(kg, ui->hidpi ? 6 : 2, 0);
+	lv_obj_set_style_pad_gap(kg, ui->hidpi ? 6 : 3, 0);
 	lv_obj_set_flex_flow(kg, LV_FLEX_FLOW_ROW_WRAP);
-	static const char *keys[] = { "7","8","9","CLR","4","5","6","X","1","2","3",".","0","00","ENT" };
-	for (int i = 0; i < 15; i++) {
+	static const char *keys[] = {
+		"7","8","9","CLR",
+		"4","5","6","BS",
+		"1","2","3",".",
+		"0","00","CANCEL","ENT"
+	};
+	for (int i = 0; i < 16; i++) {
 		lv_obj_t *kb = lv_button_create(kg);
-		int32_t kw = ui->hidpi ? (!strcmp(keys[i], "ENT") ? 194 : 94) : (!strcmp(keys[i], "ENT") ? 110 : 52);
-		int32_t kh = ui->hidpi ? 82 : 42;
+		bool is_ent = !strcmp(keys[i], "ENT");
+		bool is_canc = !strcmp(keys[i], "CANCEL");
+		int32_t kw = ui->hidpi ? 94 : 58;
+		int32_t kh = ui->hidpi ? 76 : 44;
 		lv_obj_set_size(kb, kw, kh);
-		style_clean_box(kb, !strcmp(keys[i], "ENT") ? ui->pal->bg_softkey_active : ui->pal->bg_softkey,
-		                ui->pal->border_softkey, 1, 0);
+		uint32_t kbg = is_ent ? ui->pal->bg_softkey_active : (is_canc ? ui->pal->tx_bg : ui->pal->bg_softkey);
+		style_clean_box(kb, kbg, is_ent ? ui->pal->border_focus : ui->pal->border_softkey, 1, 0);
 		lv_obj_t *kl = lv_label_create(kb);
 		lv_label_set_text(kl, keys[i]);
-		if (ui->hidpi) lv_obj_set_style_text_font(kl, ui->met.font_value, 0);
-		lv_obj_set_style_text_color(kl, ui_col(ui->pal->fg_primary), 0);
+		lv_obj_set_style_text_font(kl, ui->hidpi ? (is_canc ? ui->met.font_small : ui->met.font_value)
+		                                         : (is_canc ? ui->met.font_label : ui->met.font_small), 0);
+		lv_obj_set_style_text_color(kl, ui_col((is_ent || is_canc) ? 0xFFFFFFu : ui->pal->fg_primary), 0);
 		lv_obj_center(kl);
 		lv_obj_set_user_data(kb, (void *)keys[i]);
 		lv_obj_add_event_cb(kb, on_keypad_key, LV_EVENT_CLICKED, ui);
 	}
+
+	/* LOG add/edit modal */
+	build_log_modal(ui);
+
+	/* Drag trash drop zone (appears when dragging a top-bar button down) */
+	ui->drag_trash = lv_obj_create(ui->screen);
+	lv_obj_set_size(ui->drag_trash, ui->hidpi ? 320 : 220, ui->hidpi ? 80 : 52);
+	lv_obj_set_pos(ui->drag_trash, (ui->w - (ui->hidpi ? 320 : 220)) / 2, ui->met.top_bar_h + 10);
+	style_clean_box(ui->drag_trash, ui->pal->tx_bg, ui->pal->border_focus, 2, 4);
+	lv_obj_clear_flag(ui->drag_trash, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+	lv_obj_add_flag(ui->drag_trash, LV_OBJ_FLAG_HIDDEN | LV_OBJ_FLAG_FLOATING);
+	ui->drag_trash_lbl = lv_label_create(ui->drag_trash);
+	lv_label_set_text(ui->drag_trash_lbl, LV_SYMBOL_TRASH "  DROP TO REMOVE");
+	lv_obj_set_style_text_font(ui->drag_trash_lbl, ui->met.font_small, 0);
+	lv_obj_set_style_text_color(ui->drag_trash_lbl, ui_col(0xFFFFFFu), 0);
+	lv_obj_center(ui->drag_trash_lbl);
+
+	/* Floating drag ghost pill */
+	ui->drag_ghost = lv_obj_create(ui->screen);
+	lv_obj_set_size(ui->drag_ghost, ui->hidpi ? 132 : 96, ui->hidpi ? 60 : 40);
+	style_clean_box(ui->drag_ghost, ui->pal->bg_softkey_active, ui->pal->border_focus, 2, 4);
+	lv_obj_set_style_bg_opa(ui->drag_ghost, LV_OPA_90, 0);
+	lv_obj_clear_flag(ui->drag_ghost, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+	lv_obj_add_flag(ui->drag_ghost, LV_OBJ_FLAG_HIDDEN | LV_OBJ_FLAG_FLOATING);
+	ui->drag_ghost_lbl = lv_label_create(ui->drag_ghost);
+	lv_label_set_text(ui->drag_ghost_lbl, "");
+	lv_obj_set_style_text_font(ui->drag_ghost_lbl, ui->met.font_small, 0);
+	lv_obj_set_style_text_color(ui->drag_ghost_lbl, ui_col(0xFFFFFFu), 0);
+	lv_obj_center(ui->drag_ghost_lbl);
+
+	/* Reusable On-Screen Keyboard */
+	ui->osk = ui_osk_create(ui->screen, ui->w, ui->h, ui->pal, &ui->met);
 
 	rebuild_layout(ui);
 	refresh_focus_overlay(ui);
@@ -1326,24 +2440,10 @@ ui_console_t *ui_console_create(lv_obj_t *screen, rig_backend_t *backend,
 	ui->h = hidpi ? UI_TAB5_HEIGHT : height;
 	ui->hidpi = hidpi;
 	ui->style_id = initial_style;
-	ui->left_open = true;
-	ui->right_open = true;
-	ui->left_active = UI_MOD_PAN;
-	ui->right_active = UI_MOD_MAIN;
+	ui->selected_log_id = -1;
+	ui->modal_log_id = -1;
 
-	/* Default dock assignments */
-	ui->mod_side[UI_MOD_PAN]   = 0;
-	ui->mod_side[UI_MOD_DIGI]  = 0;
-	ui->mod_side[UI_MOD_LOG]   = 0;
-	ui->mod_side[UI_MOD_MAIN]  = 1;
-	ui->mod_side[UI_MOD_DSPCW] = 1;
-	ui->mod_side[UI_MOD_ALL]   = 1;
-	ui->mod_side[UI_MOD_CMD]   = 1;
-	ui->mod_side[UI_MOD_SET]   = 1;
-	ui->mod_side[UI_MOD_EXT]   = 1;
-
-	ui->dash_cards[UI_MOD_PAN] = true;
-	ui->dash_cards[UI_MOD_MAIN] = true;
+	reset_default_layout_state(ui);
 
 	if (backend && backend->ops) {
 		backend->ops->get_caps(backend, &ui->caps);
@@ -1351,16 +2451,42 @@ ui_console_t *ui_console_create(lv_obj_t *screen, rig_backend_t *backend,
 		backend->ops->get_meter(backend, &ui->meter);
 		ui->last_state_ver = ui->state.state_version;
 	}
+
+	/* Attach global pointer listener for OSK outside-tap dismiss & long-press drag */
+	lv_indev_t *indev = lv_indev_get_next(NULL);
+	while (indev) {
+		if (lv_indev_get_type(indev) == LV_INDEV_TYPE_POINTER) {
+			ui->ptr_indev = indev;
+			lv_indev_set_long_press_time(indev, 700);
+			lv_indev_add_event_cb(indev, on_global_indev, LV_EVENT_PRESSED, ui);
+			lv_indev_add_event_cb(indev, on_global_indev, LV_EVENT_PRESSING, ui);
+			lv_indev_add_event_cb(indev, on_global_indev, LV_EVENT_RELEASED, ui);
+			break;
+		}
+		indev = lv_indev_get_next(indev);
+	}
+
 	build_chrome(ui);
 	return ui;
+}
+
+static void free_child_drivers(ui_console_t *ui)
+{
+	if (ui->osk) { ui_osk_destroy(ui->osk); ui->osk = NULL; }
+	if (ui->pan) { ui_panadapter_destroy(ui->pan); ui->pan = NULL; }
+	if (ui->smeter) { ui_smeter_destroy(ui->smeter); ui->smeter = NULL; }
+	free(ui->ext_swr_buf);
+	ui->ext_swr_buf = NULL;
 }
 
 void ui_console_destroy(ui_console_t *ui)
 {
 	if (!ui) return;
-	if (ui->pan) ui_panadapter_destroy(ui->pan);
-	if (ui->smeter) ui_smeter_destroy(ui->smeter);
-	free(ui->ext_swr_buf);
+	if (ui->ptr_indev) {
+		lv_indev_remove_event_cb_with_user_data(ui->ptr_indev, on_global_indev, ui);
+		ui->ptr_indev = NULL;
+	}
+	free_child_drivers(ui);
 	free(ui);
 }
 
@@ -1378,20 +2504,15 @@ void ui_console_set_hidpi_cb(ui_console_t *ui, ui_hidpi_cb_t cb, void *user_data
 	ui->hidpi_ud = user_data;
 }
 
-static void free_child_drivers(ui_console_t *ui)
-{
-	if (ui->pan) { ui_panadapter_destroy(ui->pan); ui->pan = NULL; }
-	if (ui->smeter) { ui_smeter_destroy(ui->smeter); ui->smeter = NULL; }
-	free(ui->ext_swr_buf);
-	ui->ext_swr_buf = NULL;
-}
-
 void ui_console_set_backend(ui_console_t *ui, rig_backend_t *backend)
 {
 	if (!ui || !backend) return;
 	ui->backend = backend;
 	ui->armed_tile = NULL;
 	ui->picker_tile = NULL;
+	ui->swr_sweeping = false;
+	ui->swr_count = 0;
+	ui->selected_log_id = -1;
 	backend->ops->get_caps(backend, &ui->caps);
 	backend->ops->get_state(backend, &ui->state);
 	backend->ops->get_meter(backend, &ui->meter);
@@ -1408,10 +2529,7 @@ void ui_console_set_style(ui_console_t *ui, ui_style_id_t style)
 	build_chrome(ui);
 }
 
-ui_style_id_t ui_console_get_style(const ui_console_t *ui)
-{
-	return ui ? ui->style_id : UI_STYLE_ICOM_TFT;
-}
+ui_style_id_t ui_console_get_style(const ui_console_t *ui) { return ui ? ui->style_id : UI_STYLE_ICOM_TFT; }
 
 void ui_console_set_hidpi(ui_console_t *ui, bool hidpi)
 {
@@ -1447,22 +2565,18 @@ void ui_console_move_active_tab(ui_console_t *ui, bool from_left)
 	if (from_left) {
 		ui->right_active = mod;
 		ui->right_open = true;
-		for (int i = 0; i < UI_MOD_COUNT; i++) {
-			if (ui->mod_side[i] == 0) { ui->left_active = (ui_module_id_t)i; break; }
-		}
+		ensure_active_dock_valid(ui, true);
 	} else {
 		ui->left_active = mod;
 		ui->left_open = true;
-		for (int i = 0; i < UI_MOD_COUNT; i++) {
-			if (ui->mod_side[i] == 1) { ui->right_active = (ui_module_id_t)i; break; }
-		}
+		ensure_active_dock_valid(ui, false);
 	}
 	rebuild_layout(ui);
 }
 
 void ui_console_open_tab(ui_console_t *ui, ui_module_id_t mod)
 {
-	if (!ui || mod < 0 || mod >= UI_MOD_COUNT) return;
+	if (!ui || mod < 0 || mod >= UI_MOD_COUNT || ui->mod_hidden[mod]) return;
 	if (ui->mod_side[mod] == 0) {
 		ui->left_active = mod;
 		ui->left_open = true;
@@ -1471,6 +2585,137 @@ void ui_console_open_tab(ui_console_t *ui, ui_module_id_t mod)
 		ui->right_open = true;
 	}
 	rebuild_layout(ui);
+}
+
+void ui_console_set_module_hidden(ui_console_t *ui, ui_module_id_t mod, bool hidden)
+{
+	if (!ui || mod < 0 || mod >= UI_MOD_COUNT) return;
+	if (mod == UI_MOD_SET) return; /* SET must stay reachable */
+	ui->mod_hidden[mod] = hidden;
+	if (hidden) ui->dash_cards[mod] = false;
+	ensure_active_dock_valid(ui, true);
+	ensure_active_dock_valid(ui, false);
+	ui->dirty_layout = true;
+	ui->dirty_set = true;
+	rebuild_layout(ui);
+	rebuild_set_tab(ui);
+}
+
+bool ui_console_is_module_hidden(const ui_console_t *ui, ui_module_id_t mod)
+{
+	return (ui && mod >= 0 && mod < UI_MOD_COUNT) ? ui->mod_hidden[mod] : false;
+}
+
+int ui_console_get_module_side(const ui_console_t *ui, ui_module_id_t mod)
+{
+	return (ui && mod >= 0 && mod < UI_MOD_COUNT) ? (int)ui->mod_side[mod] : 1;
+}
+
+void ui_console_set_show_move_btns(ui_console_t *ui, bool show)
+{
+	if (!ui) return;
+	ui->show_move_btns = show;
+	rebuild_layout(ui);
+	rebuild_set_tab(ui);
+}
+
+bool ui_console_top_bar_add(ui_console_t *ui, const char *item_id, int insert_idx)
+{
+	if (!ui || !item_id || !item_id[0] || ui->top_item_count >= UI_MAX_TOP_ITEMS) return false;
+	for (int i = 0; i < ui->top_item_count; i++) {
+		if (!strcmp(ui->top_items[i], item_id)) return false;
+	}
+	if (insert_idx < 0) insert_idx = 0;
+	if (insert_idx > ui->top_item_count) insert_idx = ui->top_item_count;
+	if (insert_idx < ui->top_item_count) {
+		memmove(&ui->top_items[insert_idx + 1], &ui->top_items[insert_idx],
+		        (size_t)(ui->top_item_count - insert_idx) * UI_ID_SZ);
+	}
+	snprintf(ui->top_items[insert_idx], UI_ID_SZ, "%s", item_id);
+	ui->top_item_count++;
+	ui->dirty_top = true;
+	ui->dirty_set = true;
+	return true;
+}
+
+bool ui_console_top_bar_remove(ui_console_t *ui, const char *item_id)
+{
+	if (!ui || !item_id || !item_id[0]) return false;
+	for (int i = 0; i < ui->top_item_count; i++) {
+		if (!strcmp(ui->top_items[i], item_id)) {
+			if (i + 1 < ui->top_item_count) {
+				memmove(&ui->top_items[i], &ui->top_items[i + 1],
+				        (size_t)(ui->top_item_count - i - 1) * UI_ID_SZ);
+			}
+			ui->top_item_count--;
+			ui->dirty_top = true;
+			ui->dirty_set = true;
+			return true;
+		}
+	}
+	return false;
+}
+
+bool ui_console_top_bar_move(ui_console_t *ui, int from_idx, int to_idx)
+{
+	if (!ui || from_idx < 0 || from_idx >= ui->top_item_count) return false;
+	if (to_idx < 0) to_idx = 0;
+	if (to_idx >= ui->top_item_count) to_idx = ui->top_item_count - 1;
+	if (from_idx == to_idx) return true;
+	char tmp[UI_ID_SZ];
+	snprintf(tmp, sizeof(tmp), "%s", ui->top_items[from_idx]);
+	if (from_idx < to_idx)
+		memmove(&ui->top_items[from_idx], &ui->top_items[from_idx + 1], (size_t)(to_idx - from_idx) * UI_ID_SZ);
+	else
+		memmove(&ui->top_items[to_idx + 1], &ui->top_items[to_idx], (size_t)(from_idx - to_idx) * UI_ID_SZ);
+	snprintf(ui->top_items[to_idx], UI_ID_SZ, "%s", tmp);
+	ui->dirty_top = true;
+	return true;
+}
+
+int ui_console_top_bar_count(const ui_console_t *ui)
+{
+	return ui ? (2 + ui->top_item_count) : 0; /* L + R + configurable items */
+}
+
+bool ui_console_deck_reorder(ui_console_t *ui, int deck_idx, const char *tile_id, int to_idx)
+{
+	if (!ui || deck_idx < 0 || deck_idx >= 3 || !tile_id || !tile_id[0]) return false;
+	int cnt = ui->deck_order_count[deck_idx];
+	int from_idx = -1;
+	for (int i = 0; i < cnt; i++) {
+		if (!strcmp(ui->deck_order[deck_idx][i], tile_id)) { from_idx = i; break; }
+	}
+	if (from_idx < 0) return false;
+	if (to_idx < 0) to_idx = 0;
+	if (to_idx >= cnt) to_idx = cnt - 1;
+	if (from_idx == to_idx) return true;
+
+	char tmp[UI_ID_SZ];
+	snprintf(tmp, sizeof(tmp), "%s", ui->deck_order[deck_idx][from_idx]);
+	if (from_idx < to_idx)
+		memmove(&ui->deck_order[deck_idx][from_idx], &ui->deck_order[deck_idx][from_idx + 1],
+		        (size_t)(to_idx - from_idx) * UI_ID_SZ);
+	else
+		memmove(&ui->deck_order[deck_idx][to_idx + 1], &ui->deck_order[deck_idx][to_idx],
+		        (size_t)(from_idx - to_idx) * UI_ID_SZ);
+	snprintf(ui->deck_order[deck_idx][to_idx], UI_ID_SZ, "%s", tmp);
+	ui->dirty_decks = true;
+	return true;
+}
+
+void ui_console_reset_layout(ui_console_t *ui)
+{
+	if (!ui) return;
+	reset_default_layout_state(ui);
+	rebuild_top_strip(ui);
+	rebuild_layout(ui);
+	rebuild_set_tab(ui);
+}
+
+bool ui_console_is_osk_visible(const ui_console_t *ui)
+{
+	return ui && ui->osk && ui_osk_is_open(ui->osk);
 }
 
 void ui_console_arm_tile_by_id(ui_console_t *ui, const char *tile_id)
@@ -1503,6 +2748,7 @@ void ui_console_show_keypad(ui_console_t *ui, bool show)
 	if (!ui) return;
 	ui->keypad_open = show;
 	if (show) {
+		if (ui->osk && ui_osk_is_open(ui->osk)) ui_osk_close(ui->osk);
 		ui->keypad_buf[0] = '\0';
 		lv_label_set_text(ui->keypad_disp, "Enter kHz / MHz");
 		lv_obj_clear_flag(ui->keypad_overlay, LV_OBJ_FLAG_HIDDEN);
@@ -1510,6 +2756,15 @@ void ui_console_show_keypad(ui_console_t *ui, bool show)
 	} else {
 		lv_obj_add_flag(ui->keypad_overlay, LV_OBJ_FLAG_HIDDEN);
 	}
+}
+
+static bool is_module_visible(const ui_console_t *ui, ui_module_id_t mod)
+{
+	if (!ui || ui->mod_hidden[mod]) return false;
+	if (!ui->left_open && !ui->right_open)
+		return ui->dash_cards[mod];
+	return (ui->left_open && ui->left_active == mod) ||
+	       (ui->right_open && ui->right_active == mod);
 }
 
 void ui_console_tick(ui_console_t *ui, uint64_t now_ms)
@@ -1520,14 +2775,32 @@ void ui_console_tick(ui_console_t *ui, uint64_t now_ms)
 	ui->backend->ops->get_state(ui->backend, &ui->state);
 	ui->backend->ops->get_meter(ui->backend, &ui->meter);
 
+	/* Flush deferred structural rebuilds safely outside child event handlers */
+	if (ui->dirty_top) { ui->dirty_top = false; rebuild_top_strip(ui); }
+	if (ui->dirty_layout) { ui->dirty_layout = false; rebuild_layout(ui); }
+	if (ui->dirty_set) { ui->dirty_set = false; rebuild_set_tab(ui); }
+	if (ui->dirty_decks) {
+		ui->dirty_decks = false;
+		for (int d = 0; d < 3; d++) populate_deck(ui, d);
+	}
+	if (ui->dirty_logs) { ui->dirty_logs = false; refresh_logs(ui); }
+	if (ui->dirty_digis) { ui->dirty_digis = false; refresh_digis(ui); }
+
 	if (ui->smeter)
 		ui_smeter_update(ui->smeter, &ui->meter, ui->caps.profile == RIG_PROFILE_QMX, now_ms);
 
-	bool pan_visible = (ui->left_open && ui->left_active == UI_MOD_PAN) ||
-	                   (ui->right_open && ui->right_active == UI_MOD_PAN);
-	if (pan_visible && ui->pan) {
+	if (is_module_visible(ui, UI_MOD_PAN) && ui->pan) {
 		ui->backend->ops->get_spectrum(ui->backend, &ui->spec);
 		ui_panadapter_render(ui->pan, &ui->caps, &ui->state, &ui->spec);
+	}
+
+	if (ui->swr_sweeping) {
+		ui->swr_step += 2;
+		if (ui->swr_step >= ui->swr_count) {
+			ui->swr_step = ui->swr_count;
+			ui->swr_sweeping = false;
+		}
+		draw_swr_sweep(ui, ui->swr_step);
 	}
 
 	if (ui->state.state_version != ui->last_state_ver) {
@@ -1535,10 +2808,11 @@ void ui_console_tick(ui_console_t *ui, uint64_t now_ms)
 		refresh_dynamic_labels(ui);
 		refresh_focus_overlay(ui);
 		for (int d = 0; d < 3; d++) {
-			bool vis = (ui->left_open && ui->left_active == (ui_module_id_t)(UI_MOD_MAIN + d)) ||
-			           (ui->right_open && ui->right_active == (ui_module_id_t)(UI_MOD_MAIN + d));
-			if (vis) populate_deck(ui, d);
+			if (is_module_visible(ui, (ui_module_id_t)(UI_MOD_MAIN + d)))
+				populate_deck(ui, d);
 		}
+		if (is_module_visible(ui, UI_MOD_LOG)) refresh_logs(ui);
+		if (is_module_visible(ui, UI_MOD_DIGI)) refresh_digis(ui);
 	}
 }
 
@@ -1560,32 +2834,32 @@ void ui_console_pan_reset(ui_console_t *ui)
 void ui_console_handle_wheel(ui_console_t *ui, int32_t x, int32_t y, int32_t delta_y)
 {
 	if (!ui || delta_y == 0) return;
+	lv_obj_update_layout(ui->screen);
 
-	bool pan_visible = (ui->left_open && ui->left_active == UI_MOD_PAN) ||
-	                   (ui->right_open && ui->right_active == UI_MOD_PAN);
-	if (pan_visible && ui->pan) {
+	/* 1. Zoom panadapter when scrolling over visible panadapter canvas */
+	if (is_module_visible(ui, UI_MOD_PAN) && ui->pan) {
 		lv_obj_t *po = ui_panadapter_obj(ui->pan);
-		if (po) {
-			lv_obj_update_layout(ui->screen);
+		if (po && point_in_obj(po, x, y)) {
 			lv_area_t pc;
 			lv_obj_get_coords(po, &pc);
-			if (x >= pc.x1 && x <= pc.x2 && y >= pc.y1 && y <= pc.y2) {
-				float factor = (delta_y < 0) ? 0.80f : 1.25f;
-				ui_panadapter_zoom_factor(ui->pan, factor, x - pc.x1);
-				refresh_dynamic_labels(ui);
-				return;
-			}
+			float factor = (delta_y < 0) ? 0.80f : 1.25f;
+			ui_panadapter_zoom_factor(ui->pan, factor, x - pc.x1);
+			refresh_dynamic_labels(ui);
+			return;
 		}
 	}
 
-	if (!ui->state.vfo_lock && ui->backend && ui->backend->ops->set_freq) {
-		int64_t step = (ui->state.step_hz > 0) ? (int64_t)ui->state.step_hz : 100;
-		int64_t delta = (delta_y < 0) ? step : -step;
-		int64_t next_f = (int64_t)ui->state.freq_hz + delta;
-		if (next_f < 100000) next_f = 100000;
-		ui->backend->ops->set_freq(ui->backend, (uint64_t)next_f);
-		ui->backend->ops->get_state(ui->backend, &ui->state);
-		refresh_dynamic_labels(ui);
+	/* 2. Tune VFO frequency ONLY when scrolling directly over the VFO control */
+	if (ui->vfo_well && point_in_obj(ui->vfo_well, x, y)) {
+		if (!ui->state.vfo_lock && ui->backend && ui->backend->ops->set_freq) {
+			int64_t step = (ui->state.step_hz > 0) ? (int64_t)ui->state.step_hz : 100;
+			int64_t delta = (delta_y < 0) ? step : -step;
+			int64_t next_f = (int64_t)ui->state.freq_hz + delta;
+			if (next_f < 100000) next_f = 100000;
+			ui->backend->ops->set_freq(ui->backend, (uint64_t)next_f);
+			ui->backend->ops->get_state(ui->backend, &ui->state);
+			refresh_dynamic_labels(ui);
+		}
 	}
 }
 
@@ -1602,18 +2876,16 @@ void ui_console_get_layout_stats(const ui_console_t *ui, ui_layout_stats_t *out)
 	out->min_softkey_h = (int)ui->min_tile_h_observed;
 	out->active_deck_tile_count = ui->active_deck_tiles;
 
-	/* Check top bar children for clipping / overlaps / forbidden STYLE button */
 	lv_area_t bar_c;
 	lv_obj_get_coords(ui->top_bar, &bar_c);
 	uint32_t nb = lv_obj_get_child_count(ui->top_strip);
-	lv_area_t rects[16];
+	lv_area_t rects[20];
 	int rc = 0;
-	for (uint32_t i = 0; i < nb && rc < 16; i++) {
+	for (uint32_t i = 0; i < nb && rc < 20; i++) {
 		lv_obj_t *ch = lv_obj_get_child(ui->top_strip, i);
 		lv_obj_get_coords(ch, &rects[rc]);
 		if (rects[rc].x2 > bar_c.x2 + 2 || rects[rc].y2 > bar_c.y2 + 2)
 			out->top_bar_clipped++;
-		/* Check labels inside top bar button for "STYLE" */
 		uint32_t nsub = lv_obj_get_child_count(ch);
 		for (uint32_t j = 0; j < nsub; j++) {
 			lv_obj_t *s = lv_obj_get_child(ch, j);

@@ -136,6 +136,17 @@ static int ws_cmd_exec(rig_backend_t *b, const char *cmd, char *reply, size_t re
 	return rc;
 }
 
+static int ws_digi_send(rig_backend_t *b, const char *text)
+{
+	ws_ctx_t *w = (ws_ctx_t *)b->ctx;
+	if (!text || !text[0]) return -1;
+	if (!strcmp(w->codec.state.mode, "CW") || !strcmp(w->codec.state.mode, "CWR"))
+		return ws_cw_send(b, text);
+	char cmd[192];
+	snprintf(cmd, sizeof(cmd), "tx %s", text);
+	return ws_cmd_exec(b, cmd, NULL, 0);
+}
+
 static const rig_backend_ops_t g_ws_ops = {
 	.poll = ws_poll,
 	.destroy = ws_destroy,
@@ -183,6 +194,7 @@ static const rig_backend_ops_t g_ws_ops = {
 	.tx_abort = ws_tx_abort,
 	.pan_configure = ws_pan_configure,
 	.cw_send = ws_cw_send,
+	.digi_send = ws_digi_send,
 	.cmd_exec = ws_cmd_exec,
 };
 

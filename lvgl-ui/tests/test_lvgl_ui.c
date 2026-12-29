@@ -121,12 +121,26 @@ static void check_profile(int32_t w, int32_t h, bool hidpi, const char *label)
 	sbx->ops->get_state(sbx, &st);
 	assert(strcmp(st.mfk_target, "AF") == 0);
 
-	/* Dock move & close both -> Custom Dashboard -> restore */
+	/* Default docks: PAN & LOG on left (0); all other modules on right (1) */
+	assert(ui_console_get_module_side(ui, UI_MOD_PAN) == 0);
+	assert(ui_console_get_module_side(ui, UI_MOD_LOG) == 0);
+	assert(ui_console_get_module_side(ui, UI_MOD_MAIN) == 1);
+	assert(ui_console_get_module_side(ui, UI_MOD_DSPCW) == 1);
+	assert(ui_console_get_module_side(ui, UI_MOD_ALL) == 1);
+	assert(ui_console_get_module_side(ui, UI_MOD_DIGI) == 1);
+	assert(ui_console_get_module_side(ui, UI_MOD_CMD) == 1);
+	assert(ui_console_get_module_side(ui, UI_MOD_SET) == 1);
+	assert(ui_console_get_module_side(ui, UI_MOD_EXT) == 1);
+
+	/* Dock move & close both -> Live Custom Dashboard -> tick panadapter -> restore */
 	ui_console_move_active_tab(ui, true);
 	ui_console_set_dock_open(ui, true, false);
 	ui_console_set_dock_open(ui, false, false);
 	ui_console_get_layout_stats(ui, &ls);
 	assert(ls.dashboard_visible);
+	g_tick += 60;
+	ui_console_tick(ui, g_tick);
+	lv_timer_handler();
 	ui_console_set_dock_open(ui, true, true);
 	ui_console_set_dock_open(ui, false, true);
 	ui_console_get_layout_stats(ui, &ls);
@@ -134,7 +148,7 @@ static void check_profile(int32_t w, int32_t h, bool hidpi, const char *label)
 
 	ui_console_move_active_tab(ui, false);
 	ui_console_open_tab(ui, UI_MOD_PAN);
-	/* Panadapter smooth zoom (wheel over pan) vs VFO tune (wheel over VFO well) */
+	/* Panadapter smooth zoom (wheel over pan) vs VFO tune (wheel over VFO well) vs dock no-op */
 	int32_t span0 = ui_console_get_pan_span(ui);
 	uint64_t freq0 = ui_console_get_freq_hz(ui);
 	ui_console_handle_wheel(ui, w / 4, h / 2, -120); /* Over PAN -> zoom IN, freq unchanged */
@@ -143,8 +157,35 @@ static void check_profile(int32_t w, int32_t h, bool hidpi, const char *label)
 	assert(ui_console_get_freq_hz(ui) == freq0);
 	ui_console_pan_reset(ui);
 	assert(ui_console_get_pan_span(ui) == span0);
+	ui_console_handle_wheel(ui, w - 60, h / 2, -120); /* Over right dock -> NO VFO change! */
+	assert(ui_console_get_freq_hz(ui) == freq0);
 	ui_console_handle_wheel(ui, 40, 20, -120); /* Over top-bar VFO -> tune freq UP */
 	assert(ui_console_get_freq_hz(ui) > freq0);
+
+	/* Hide/show modules (SET refuses to hide) */
+	ui_console_set_module_hidden(ui, UI_MOD_DIGI, true);
+	assert(ui_console_is_module_hidden(ui, UI_MOD_DIGI));
+	ui_console_set_module_hidden(ui, UI_MOD_LOG, true);
+	assert(ui_console_is_module_hidden(ui, UI_MOD_LOG));
+	ui_console_set_module_hidden(ui, UI_MOD_SET, true);
+	assert(!ui_console_is_module_hidden(ui, UI_MOD_SET));
+
+	/* Top bar add/move/remove + deck reorder + layout reset */
+	assert(ui_console_top_bar_count(ui) == 8);
+	assert(ui_console_top_bar_add(ui, "AGC", 2));
+	assert(ui_console_top_bar_count(ui) == 9);
+	assert(ui_console_top_bar_move(ui, 2, 0));
+	assert(ui_console_top_bar_remove(ui, "AGC"));
+	assert(ui_console_top_bar_count(ui) == 8);
+	assert(ui_console_deck_reorder(ui, 0, "MODE", 0));
+	ui_console_tick(ui, g_tick + 30);
+
+	ui_console_reset_layout(ui);
+	assert(!ui_console_is_module_hidden(ui, UI_MOD_DIGI));
+	assert(!ui_console_is_module_hidden(ui, UI_MOD_LOG));
+	assert(ui_console_get_module_side(ui, UI_MOD_PAN) == 0);
+	assert(ui_console_get_module_side(ui, UI_MOD_LOG) == 0);
+	assert(ui_console_top_bar_count(ui) == 8);
 
 	/* All 3 faceplate styles */
 	ui_console_set_style(ui, UI_STYLE_DAYLIGHT);
@@ -257,6 +298,41 @@ static void test_panadapter_profile_bounds(rig_profile_t profile, double exp_min
 	printf("  [PASS] panadapter_bounds_%s ([%.0f..%.0f])\n", label, exp_min_hz, exp_max_hz);
 }
 
+static void test_backend_digi_log_swr(void)
+{
+	rig_backend_t *be = sim_backend_create(RIG_PROFILE_SBITX);
+	be->ops->poll(be, g_tick);
+
+	/* DIGI freeform TX inserts TX row at top */
+	assert(be->ops->digi_send(be, "CQ POTA K7TEST") == 0);
+	rig_decode_row_t dec[8];
+	int nd = be->ops->get_decodes(be, dec, 8);
+	assert(nd >= 1 && dec[0].is_tx && strstr(dec[0].text, "CQ POTA K7TEST") != NULL);
+
+	/* LOG add / update / delete */
+	rig_qso_row_t logs[16];
+	int n0 = be->ops->get_logs(be, logs, 16);
+	assert(be->ops->log_add(be, "W7TEST", "579", "589", "CN87", "first note") == 0);
+	int n1 = be->ops->get_logs(be, logs, 16);
+	assert(n1 == n0 + 1);
+	int32_t new_id = logs[0].id;
+	assert(strcmp(logs[0].call, "W7TEST") == 0);
+	assert(be->ops->log_update(be, new_id, "W7EDIT", "599", "599", "DN70", "edited") == 0);
+	be->ops->get_logs(be, logs, 16);
+	assert(strcmp(logs[0].call, "W7EDIT") == 0 && strcmp(logs[0].comments, "edited") == 0);
+	assert(be->ops->log_delete(be, new_id) == 0);
+	int n2 = be->ops->get_logs(be, logs, 16);
+	assert(n2 == n0);
+
+	/* SWR sweep produces valid curve across 40m */
+	rig_swr_point_t pts[41];
+	int np = be->ops->swr_sweep(be, 7000000ULL, 7300000ULL, 25, pts, 41);
+	assert(np == 25 && pts[0].vswr >= 1.0f && pts[0].vswr <= 6.0f);
+
+	be->ops->destroy(be);
+	printf("  [PASS] sim_backend digi_send / log CRUD / swr_sweep\n");
+}
+
 int main(void)
 {
 	check_profile(800, 480, false, "pi_gen1");
@@ -264,6 +340,7 @@ int main(void)
 	check_profile(1280, 720, true, "tab5_hidpi");
 	test_panadapter_profile_bounds(RIG_PROFILE_QMX, -36000.0, 12000.0, "qmx");
 	test_panadapter_profile_bounds(RIG_PROFILE_SBITX, -48000.0, 48000.0, "sbitx");
-	printf("LVGL UI suite: 3/3 display profiles + 2/2 panadapter bounds passed\n");
+	test_backend_digi_log_swr();
+	printf("LVGL UI suite: 3/3 display profiles + 2/2 panadapter bounds + DIGI/LOG/SWR passed\n");
 	return 0;
 }

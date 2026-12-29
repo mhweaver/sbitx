@@ -62,6 +62,18 @@ int32_t ui_console_get_height(const ui_console_t *ui);
 void ui_console_set_dock_open(ui_console_t *ui, bool is_left, bool open);
 void ui_console_move_active_tab(ui_console_t *ui, bool from_left);
 void ui_console_open_tab(ui_console_t *ui, ui_module_id_t mod);
+void ui_console_set_module_hidden(ui_console_t *ui, ui_module_id_t mod, bool hidden);
+bool ui_console_is_module_hidden(const ui_console_t *ui, ui_module_id_t mod);
+int  ui_console_get_module_side(const ui_console_t *ui, ui_module_id_t mod);
+void ui_console_set_show_move_btns(ui_console_t *ui, bool show);
+bool ui_console_top_bar_add(ui_console_t *ui, const char *item_id, int insert_idx);
+bool ui_console_top_bar_remove(ui_console_t *ui, const char *item_id);
+bool ui_console_top_bar_move(ui_console_t *ui, int from_idx, int to_idx);
+int  ui_console_top_bar_count(const ui_console_t *ui);
+bool ui_console_deck_reorder(ui_console_t *ui, int deck_idx, const char *tile_id, int to_idx);
+void ui_console_reset_layout(ui_console_t *ui);
+bool ui_console_is_osk_visible(const ui_console_t *ui);
+
 void ui_console_arm_tile_by_id(ui_console_t *ui, const char *tile_id);
 void ui_console_disarm_focus(ui_console_t *ui);
 void ui_console_show_keypad(ui_console_t *ui, bool show);

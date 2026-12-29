@@ -279,11 +279,15 @@ typedef struct {
 
 	/* CW / Digi / Logbook / Command / SWR sweep */
 	int  (*cw_send)(rig_backend_t *b, const char *text);
+	int  (*digi_send)(rig_backend_t *b, const char *text);
 	int  (*cmd_exec)(rig_backend_t *b, const char *cmd, char *reply, size_t reply_sz);
 	int  (*get_decodes)(rig_backend_t *b, rig_decode_row_t *out, int max_rows);
 	int  (*get_logs)(rig_backend_t *b, rig_qso_row_t *out, int max_rows);
 	int  (*log_add)(rig_backend_t *b, const char *call, const char *rst_s,
 	                const char *rst_r, const char *grid, const char *comments);
+	int  (*log_update)(rig_backend_t *b, int32_t id, const char *call, const char *rst_s,
+	                   const char *rst_r, const char *grid, const char *comments);
+	int  (*log_delete)(rig_backend_t *b, int32_t id);
 	int  (*swr_sweep)(rig_backend_t *b, uint64_t start_hz, uint64_t stop_hz,
 	                  int steps, rig_swr_point_t *out, int max_pts);
 } rig_backend_ops_t;

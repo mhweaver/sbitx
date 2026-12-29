@@ -5,6 +5,7 @@ idf_component_register(
         "../../../ui_core/ui_tiles.c"
         "../../../ui_core/ui_smeter.c"
         "../../../ui_core/ui_panadapter.c"
+        "../../../ui_core/ui_osk.c"
         "../../../ui_core/ui_console.c"
         "../../../backends/sim_radio/sim_backend.c"
         "../../../backends/qmx_usb/qmx_cat.c"

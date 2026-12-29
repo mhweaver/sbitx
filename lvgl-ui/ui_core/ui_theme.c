@@ -226,8 +226,6 @@ void ui_metrics_compute(ui_metrics_t *m, int32_t w, int32_t h, bool hidpi)
 		m->pan_bar_h = 64;
 		m->pan_btn_w = 68;
 		m->pan_btn_h = 56;
-		m->pan_spots_h = 60;
-		m->pan_spot_btn_h = 52;
 		m->picker_btn_h = 64;
 		m->font_vfo = &lv_font_montserrat_40;
 		m->font_vfo_b = &lv_font_montserrat_16;
@@ -252,8 +250,6 @@ void ui_metrics_compute(ui_metrics_t *m, int32_t w, int32_t h, bool hidpi)
 		m->pan_bar_h = 28;
 		m->pan_btn_w = 38;
 		m->pan_btn_h = 22;
-		m->pan_spots_h = 28;
-		m->pan_spot_btn_h = 22;
 		m->picker_btn_h = 30;
 		m->font_vfo = &lv_font_montserrat_24;
 		m->font_vfo_b = &lv_font_montserrat_12;
@@ -278,8 +274,6 @@ void ui_metrics_compute(ui_metrics_t *m, int32_t w, int32_t h, bool hidpi)
 		m->pan_bar_h = 28;
 		m->pan_btn_w = 38;
 		m->pan_btn_h = 22;
-		m->pan_spots_h = 28;
-		m->pan_spot_btn_h = 22;
 		m->picker_btn_h = 30;
 		m->font_vfo = &lv_font_montserrat_32;
 		m->font_vfo_b = &lv_font_montserrat_14;

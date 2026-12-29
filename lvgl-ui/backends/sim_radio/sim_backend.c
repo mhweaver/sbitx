@@ -544,6 +544,32 @@ static int sim_cw_send(rig_backend_t *b, const char *text)
 	return 0;
 }
 
+static int sim_digi_send(rig_backend_t *b, const char *text)
+{
+	sim_ctx_t *s = (sim_ctx_t *)b->ctx;
+	if (!text) return -1;
+	while (*text == ' ' || *text == '\t') text++;
+	if (!text[0]) return -1;
+	int keep = (s->decode_count < 8) ? s->decode_count : 7;
+	if (keep > 0)
+		memmove(&s->decodes[1], &s->decodes[0], (size_t)keep * sizeof(rig_decode_row_t));
+	if (s->decode_count < 8) s->decode_count++;
+	rig_decode_row_t *r = &s->decodes[0];
+	memset(r, 0, sizeof(*r));
+	r->row_id = (uint32_t)(s->state.state_version + 100);
+	snprintf(r->utc, sizeof(r->utc), "NOW");
+	r->snr_db = 0;
+	r->freq_hz = s->state.pitch_hz > 0 ? s->state.pitch_hz : 1000;
+	snprintf(r->call, sizeof(r->call), "%s", s->state.mycall[0] ? s->state.mycall : "TX");
+	snprintf(r->grid, sizeof(r->grid), "%s", s->state.mygrid);
+	snprintf(r->text, sizeof(r->text), "TX: %s", text);
+	r->is_cq = false;
+	r->is_tx = true;
+	snprintf(s->last_cmd_reply, sizeof(s->last_cmd_reply), "DIGI TX> %s", text);
+	s->state.state_version++;
+	return 0;
+}
+
 static int sim_cmd_exec(rig_backend_t *b, const char *cmd, char *reply, size_t reply_sz)
 {
 	sim_ctx_t *s = (sim_ctx_t *)b->ctx;
@@ -581,26 +607,72 @@ static int sim_get_logs(rig_backend_t *b, rig_qso_row_t *out, int max_rows)
 static int sim_log_add(rig_backend_t *b, const char *call, const char *rst_s,
                        const char *rst_r, const char *grid, const char *comments)
 {
-	sim_append_log_internal((sim_ctx_t *)b->ctx, call, rst_s, rst_r, grid, comments);
+	sim_ctx_t *s = (sim_ctx_t *)b->ctx;
+	sim_append_log_internal(s, call, rst_s, rst_r, grid, comments);
+	s->state.state_version++;
 	return 0;
+}
+
+static int sim_log_update(rig_backend_t *b, int32_t id, const char *call, const char *rst_s,
+                          const char *rst_r, const char *grid, const char *comments)
+{
+	sim_ctx_t *s = (sim_ctx_t *)b->ctx;
+	for (int i = 0; i < s->log_count; i++) {
+		if (s->logs[i].id == id) {
+			if (call)     snprintf(s->logs[i].call,     sizeof(s->logs[i].call),     "%s", call);
+			if (rst_s)    snprintf(s->logs[i].rst_sent, sizeof(s->logs[i].rst_sent), "%s", rst_s);
+			if (rst_r)    snprintf(s->logs[i].rst_rcvd, sizeof(s->logs[i].rst_rcvd), "%s", rst_r);
+			if (grid)     snprintf(s->logs[i].grid,     sizeof(s->logs[i].grid),     "%s", grid);
+			if (comments) snprintf(s->logs[i].comments, sizeof(s->logs[i].comments), "%s", comments);
+			s->state.state_version++;
+			return 0;
+		}
+	}
+	return -1;
+}
+
+static int sim_log_delete(rig_backend_t *b, int32_t id)
+{
+	sim_ctx_t *s = (sim_ctx_t *)b->ctx;
+	for (int i = 0; i < s->log_count; i++) {
+		if (s->logs[i].id == id) {
+			if (i + 1 < s->log_count) {
+				memmove(&s->logs[i], &s->logs[i + 1],
+				        (size_t)(s->log_count - i - 1) * sizeof(rig_qso_row_t));
+			}
+			s->log_count--;
+			s->state.state_version++;
+			return 0;
+		}
+	}
+	return -1;
 }
 
 static int sim_swr_sweep(rig_backend_t *b, uint64_t start_hz, uint64_t stop_hz,
                          int steps, rig_swr_point_t *out, int max_pts)
 {
-	(void)b;
+	sim_ctx_t *s = (sim_ctx_t *)b->ctx;
 	if (!out || max_pts <= 0 || stop_hz <= start_hz) return 0;
 	int n = steps;
 	if (n < 7) n = 7;
 	if (n > 41) n = 41;
 	if (n > max_pts) n = max_pts;
-	double mid = 0.5 * (double)(start_hz + stop_hz);
-	double hb = (double)(stop_hz - start_hz) * 0.28;
+	double bw = (double)(stop_hz - start_hz);
+	/* Band-dependent dip offset so different bands show distinct curves */
+	double band_skew = 0.0;
+	if (start_hz >= 13500000ULL && start_hz < 15000000ULL) band_skew = -0.10;
+	else if (start_hz >= 20500000ULL) band_skew = 0.14;
+	else if (start_hz < 4500000ULL) band_skew = -0.06;
+	double jitter_ctr = (double)(sim_randf(s) - 0.5f) * 0.06;
+	double mid = 0.5 * (double)(start_hz + stop_hz) + bw * (band_skew + jitter_ctr);
+	double hb = bw * 0.28;
 	if (hb < 20000.0) hb = 20000.0;
 	for (int i = 0; i < n; i++) {
-		double f = (double)start_hz + ((double)i / (double)(n - 1)) * (double)(stop_hz - start_hz);
+		double f = (double)start_hz + ((double)i / (double)(n - 1)) * bw;
 		double d = (f - mid) / hb;
-		float swr = 1.12f + (float)(1.65 * d * d);
+		float noise = (sim_randf(s) - 0.5f) * 0.08f;
+		float swr = 1.12f + (float)(1.65 * d * d) + noise;
+		if (swr < 1.02f) swr = 1.02f;
 		if (swr > 6.0f) swr = 6.0f;
 		out[i].freq_hz = (uint64_t)(f + 0.5);
 		out[i].vswr = swr;
@@ -661,10 +733,13 @@ static const rig_backend_ops_t g_sim_ops = {
 	.tx_abort = sim_tx_abort,
 	.pan_configure = sim_pan_configure,
 	.cw_send = sim_cw_send,
+	.digi_send = sim_digi_send,
 	.cmd_exec = sim_cmd_exec,
 	.get_decodes = sim_get_decodes,
 	.get_logs = sim_get_logs,
 	.log_add = sim_log_add,
+	.log_update = sim_log_update,
+	.log_delete = sim_log_delete,
 	.swr_sweep = sim_swr_sweep,
 };
 

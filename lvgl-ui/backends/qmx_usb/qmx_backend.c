@@ -332,6 +332,7 @@ static const rig_backend_ops_t g_qmx_ops = {
 	.ptt_heartbeat = qmx_ptt_heartbeat,
 	.tx_abort = qmx_tx_abort,
 	.cw_send = qmx_cw_send,
+	.digi_send = qmx_cw_send,
 	.cmd_exec = qmx_cmd_exec,
 	.get_logs = qmx_get_logs,
 	.log_add = qmx_log_add,
