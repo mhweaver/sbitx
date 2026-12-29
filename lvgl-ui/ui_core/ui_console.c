@@ -174,7 +174,7 @@ static lv_obj_t *make_hw_btn(lv_obj_t *parent, const char *legend, const char *v
 	lv_obj_t *btn = lv_button_create(parent);
 	lv_obj_set_size(btn, w, h);
 	style_clean_box(btn, active ? p->bg_softkey_active : p->bg_softkey,
-	                active ? p->border_focus : p->border_softkey, 1, 2);
+	                active ? p->border_focus : p->border_softkey, 1, ui->hidpi ? 4 : 2);
 	lv_obj_set_flex_flow(btn, LV_FLEX_FLOW_COLUMN);
 	lv_obj_set_flex_align(btn, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 	lv_obj_clear_flag(btn, LV_OBJ_FLAG_SCROLLABLE);
@@ -188,12 +188,12 @@ static lv_obj_t *make_hw_btn(lv_obj_t *parent, const char *legend, const char *v
 	}
 	lv_obj_t *v = lv_label_create(btn);
 	lv_label_set_text(v, val ? val : "");
-	lv_obj_set_style_text_font(v, ui->met.font_small, 0);
+	lv_obj_set_style_text_font(v, (ui->hidpi && w >= 120) ? ui->met.font_value : ui->met.font_small, 0);
 	lv_obj_set_style_text_color(v, ui_col(active ? 0xFFFFFFu : p->fg_primary), 0);
 
 	/* Flush hardware LED indicator strip along bottom edge */
 	lv_obj_t *led = lv_obj_create(btn);
-	lv_obj_set_size(led, LV_PCT(82), 3);
+	lv_obj_set_size(led, LV_PCT(82), ui->hidpi ? 5 : 3);
 	lv_obj_set_style_bg_color(led, ui_col(active ? p->led_active : p->led_off), 0);
 	lv_obj_set_style_bg_opa(led, LV_OPA_COVER, 0);
 	lv_obj_set_style_border_width(led, 0, 0);
@@ -533,14 +533,14 @@ static void build_modules(ui_console_t *ui)
 	lv_obj_clear_flag(ui->pan_wrap, LV_OBJ_FLAG_SCROLLABLE);
 
 	ui->pan_toolbar = lv_obj_create(ui->pan_wrap);
-	lv_obj_set_size(ui->pan_toolbar, LV_PCT(100), 28);
+	lv_obj_set_size(ui->pan_toolbar, LV_PCT(100), ui->met.pan_bar_h);
 	style_clean_box(ui->pan_toolbar, p->bg_dock_hdr, p->border_bezel, 1, 2);
 	lv_obj_set_flex_flow(ui->pan_toolbar, LV_FLEX_FLOW_ROW);
 	lv_obj_set_flex_align(ui->pan_toolbar, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 	lv_obj_clear_flag(ui->pan_toolbar, LV_OBJ_FLAG_SCROLLABLE);
 
 	ui->pan_info_lbl = lv_label_create(ui->pan_toolbar);
-	lv_obj_set_style_text_font(ui->pan_info_lbl, ui->met.font_label, 0);
+	lv_obj_set_style_text_font(ui->pan_info_lbl, ui->hidpi ? ui->met.font_small : ui->met.font_label, 0);
 	lv_obj_set_style_text_color(ui->pan_info_lbl, ui_col(p->fg_primary), 0);
 	lv_label_set_text(ui->pan_info_lbl, "SPAN 48k");
 
@@ -549,11 +549,11 @@ static void build_modules(ui_console_t *ui)
 	};
 	for (int i = 0; i < 6; i++) {
 		lv_obj_t *b = lv_button_create(ui->pan_toolbar);
-		lv_obj_set_size(b, 38, 22);
+		lv_obj_set_size(b, ui->met.pan_btn_w, ui->met.pan_btn_h);
 		style_clean_box(b, p->bg_softkey, p->border_softkey, 1, 0);
 		lv_obj_t *l = lv_label_create(b);
 		lv_label_set_text(l, pbtns[i].lbl);
-		lv_obj_set_style_text_font(l, ui->met.font_label, 0);
+		lv_obj_set_style_text_font(l, ui->hidpi ? ui->met.font_small : ui->met.font_label, 0);
 		lv_obj_set_style_text_color(l, ui_col(p->fg_primary), 0);
 		lv_obj_center(l);
 		lv_obj_set_user_data(b, (void *)pbtns[i].act);
@@ -564,18 +564,20 @@ static void build_modules(ui_console_t *ui)
 	ui_panadapter_reset_view(ui->pan, &ui->caps);
 
 	ui->pan_spots = lv_obj_create(ui->pan_wrap);
-	lv_obj_set_size(ui->pan_spots, LV_PCT(100), 28);
+	lv_obj_set_size(ui->pan_spots, LV_PCT(100), ui->met.pan_spots_h);
 	style_clean_box(ui->pan_spots, p->bg_recessed, p->border_bezel, 1, 2);
 	lv_obj_set_flex_flow(ui->pan_spots, LV_FLEX_FLOW_ROW);
+	lv_obj_set_flex_align(ui->pan_spots, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 	lv_obj_set_scroll_dir(ui->pan_spots, LV_DIR_HOR);
 	for (int i = 0; i < (int)(sizeof(g_spots) / sizeof(g_spots[0])); i++) {
 		lv_obj_t *sb = lv_button_create(ui->pan_spots);
-		lv_obj_set_size(sb, LV_SIZE_CONTENT, 22);
-		style_clean_box(sb, p->bg_softkey, p->border_softkey, 1, 4);
+		lv_obj_set_size(sb, LV_SIZE_CONTENT, ui->met.pan_spot_btn_h);
+		style_clean_box(sb, p->bg_softkey, p->border_softkey, 1, ui->hidpi ? 12 : 4);
 		lv_obj_t *sl = lv_label_create(sb);
 		lv_label_set_text(sl, g_spots[i].label);
-		lv_obj_set_style_text_font(sl, ui->met.font_label, 0);
+		lv_obj_set_style_text_font(sl, ui->hidpi ? ui->met.font_small : ui->met.font_label, 0);
 		lv_obj_set_style_text_color(sl, ui_col(p->fg_primary), 0);
+		lv_obj_center(sl);
 		lv_obj_set_user_data(sb, (void *)(intptr_t)i);
 		lv_obj_add_event_cb(sb, on_spot_click, LV_EVENT_CLICKED, ui);
 	}
@@ -619,15 +621,16 @@ static void build_modules(ui_console_t *ui)
 	style_clean_box(ui->log_wrap, p->bg_panel, p->border_bezel, 0, 4);
 	lv_obj_set_flex_flow(ui->log_wrap, LV_FLEX_FLOW_COLUMN);
 	lv_obj_t *log_bar = lv_obj_create(ui->log_wrap);
-	lv_obj_set_size(log_bar, LV_PCT(100), 32);
+	lv_obj_set_size(log_bar, LV_PCT(100), ui->hidpi ? 64 : 32);
 	style_clean_box(log_bar, p->bg_dock_hdr, p->border_bezel, 1, 2);
 	lv_obj_set_flex_flow(log_bar, LV_FLEX_FLOW_ROW);
+	lv_obj_set_flex_align(log_bar, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 	lv_obj_t *ql = lv_button_create(log_bar);
-	lv_obj_set_size(ql, 108, 24);
+	lv_obj_set_size(ql, ui->hidpi ? 180 : 108, ui->hidpi ? 54 : 24);
 	style_clean_box(ql, p->bg_softkey_active, p->border_focus, 1, 2);
 	lv_obj_t *qll = lv_label_create(ql);
 	lv_label_set_text(qll, "+ LOG QSO");
-	lv_obj_set_style_text_font(qll, ui->met.font_label, 0);
+	lv_obj_set_style_text_font(qll, ui->hidpi ? ui->met.font_small : ui->met.font_label, 0);
 	lv_obj_set_style_text_color(qll, ui_col(0xFFFFFFu), 0);
 	lv_obj_center(qll);
 	lv_obj_add_event_cb(ql, on_log_quick, LV_EVENT_CLICKED, ui);
@@ -644,19 +647,20 @@ static void build_modules(ui_console_t *ui)
 	style_clean_box(ui->cmd_wrap, p->bg_panel, p->border_bezel, 0, 4);
 	lv_obj_set_flex_flow(ui->cmd_wrap, LV_FLEX_FLOW_COLUMN);
 	lv_obj_t *crow = lv_obj_create(ui->cmd_wrap);
-	lv_obj_set_size(crow, LV_PCT(100), 36);
+	lv_obj_set_size(crow, LV_PCT(100), ui->hidpi ? 66 : 36);
 	style_clean_box(crow, p->bg_dock_hdr, p->border_bezel, 1, 2);
 	lv_obj_set_flex_flow(crow, LV_FLEX_FLOW_ROW);
+	lv_obj_set_flex_align(crow, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 	ui->cmd_ta = lv_textarea_create(crow);
-	lv_obj_set_size(ui->cmd_ta, LV_PCT(74), 28);
+	lv_obj_set_size(ui->cmd_ta, LV_PCT(74), ui->hidpi ? 54 : 28);
 	lv_textarea_set_one_line(ui->cmd_ta, true);
 	lv_textarea_set_placeholder_text(ui->cmd_ta, "Command or CAT (e.g. ID;)");
 	lv_obj_t *cb = lv_button_create(crow);
-	lv_obj_set_size(cb, 68, 28);
+	lv_obj_set_size(cb, ui->hidpi ? 112 : 68, ui->hidpi ? 54 : 28);
 	style_clean_box(cb, p->bg_softkey_active, p->border_focus, 1, 2);
 	lv_obj_t *cbl = lv_label_create(cb);
 	lv_label_set_text(cbl, "SEND");
-	lv_obj_set_style_text_font(cbl, ui->met.font_label, 0);
+	lv_obj_set_style_text_font(cbl, ui->hidpi ? ui->met.font_small : ui->met.font_label, 0);
 	lv_obj_set_style_text_color(cbl, ui_col(0xFFFFFFu), 0);
 	lv_obj_center(cbl);
 	lv_obj_add_event_cb(cb, on_cmd_send, LV_EVENT_CLICKED, ui);
@@ -684,7 +688,7 @@ static void build_modules(ui_console_t *ui)
 	lv_obj_set_flex_flow(st_row, LV_FLEX_FLOW_ROW_WRAP);
 	static const char *st_names[3] = { "Icom TFT", "Daylight Field", "Night Ops" };
 	for (int i = 0; i < 3; i++) {
-		lv_obj_t *b = make_hw_btn(st_row, "STYLE", st_names[i], 122, ui->met.tile_min_h, ui,
+		lv_obj_t *b = make_hw_btn(st_row, "STYLE", st_names[i], ui->hidpi ? 186 : 122, ui->met.tile_min_h, ui,
 		                          ui->style_id == (ui_style_id_t)i, on_style_pick, ui);
 		lv_obj_set_user_data(b, (void *)(intptr_t)i);
 	}
@@ -702,7 +706,7 @@ static void build_modules(ui_console_t *ui)
 	for (int i = 0; i < 3; i++) {
 		bool act = (i == 0 && ui->caps.profile == RIG_PROFILE_QMX) ||
 		           (i == 1 && ui->caps.profile == RIG_PROFILE_SBITX);
-		lv_obj_t *b = make_hw_btn(rig_row, "RIG", r_names[i], 122, ui->met.tile_min_h, ui,
+		lv_obj_t *b = make_hw_btn(rig_row, "RIG", r_names[i], ui->hidpi ? 186 : 122, ui->met.tile_min_h, ui,
 		                          act, on_rig_pick, ui);
 		lv_obj_set_user_data(b, (void *)(intptr_t)i);
 	}
@@ -712,13 +716,14 @@ static void build_modules(ui_console_t *ui)
 	lv_obj_set_style_text_font(dp_hdr, ui->met.font_label, 0);
 	lv_obj_set_style_text_color(dp_hdr, ui_col(p->fg_legend), 0);
 	make_hw_btn(ui->set_wrap, "TAB5 HI-DPI", ui->hidpi ? "ON (1280x720)" : "OFF (STD)",
-	            196, ui->met.tile_min_h, ui, ui->hidpi, on_hidpi_toggle, ui);
+	            ui->hidpi ? 260 : 196, ui->met.tile_min_h, ui, ui->hidpi, on_hidpi_toggle, ui);
 
 	/* EXT — SWR Sweep & Diagnostics */
 	ui->ext_wrap = lv_obj_create(ui->screen);
 	style_clean_box(ui->ext_wrap, p->bg_panel, p->border_bezel, 0, 6);
 	lv_obj_set_flex_flow(ui->ext_wrap, LV_FLEX_FLOW_COLUMN);
-	lv_obj_t *swb = make_hw_btn(ui->ext_wrap, "ANTENNA", "RUN SWR SWEEP", 160, 40, ui, false, on_swr_btn, ui);
+	lv_obj_t *swb = make_hw_btn(ui->ext_wrap, "ANTENNA", "RUN SWR SWEEP",
+	                            ui->hidpi ? 240 : 160, ui->hidpi ? 80 : 40, ui, false, on_swr_btn, ui);
 	(void)swb;
 	ui->ext_swr_buf = (uint32_t *)calloc(360 * 140, sizeof(uint32_t));
 	ui->ext_swr_canvas = lv_canvas_create(ui->ext_wrap);
@@ -763,11 +768,11 @@ static void populate_deck(ui_console_t *ui, int deck_idx)
 		for (int i = 0; i < ui->picker_tile->option_count; i++) {
 			const char *opt = ui->picker_tile->options[i];
 			lv_obj_t *ob = lv_button_create(ui->deck_picker_bar[deck_idx]);
-			lv_obj_set_size(ob, LV_SIZE_CONTENT, ui->hidpi ? 42 : 30);
-			style_clean_box(ob, ui->pal->bg_softkey_active, ui->pal->border_focus, 1, 6);
+			lv_obj_set_size(ob, LV_SIZE_CONTENT, ui->met.picker_btn_h);
+			style_clean_box(ob, ui->pal->bg_softkey_active, ui->pal->border_focus, 1, ui->hidpi ? 12 : 6);
 			lv_obj_t *ol = lv_label_create(ob);
 			lv_label_set_text(ol, opt);
-			lv_obj_set_style_text_font(ol, ui->met.font_small, 0);
+			lv_obj_set_style_text_font(ol, ui->hidpi ? ui->met.font_value : ui->met.font_small, 0);
 			lv_obj_set_style_text_color(ol, ui_col(0xFFFFFFu), 0);
 			lv_obj_center(ol);
 			lv_obj_set_user_data(ob, (void *)opt);
@@ -777,7 +782,7 @@ static void populate_deck(ui_console_t *ui, int deck_idx)
 		lv_obj_add_flag(ui->deck_picker_bar[deck_idx], LV_OBJ_FLAG_HIDDEN);
 	}
 
-	int32_t tile_w = (ui->w <= 860) ? 84 : (ui->hidpi ? 116 : 102);
+	int32_t tile_w = ui->met.tile_w;
 	int32_t tile_h = ui->met.tile_min_h;
 	if (ui->min_tile_h_observed == 0 || tile_h < ui->min_tile_h_observed)
 		ui->min_tile_h_observed = tile_h;
@@ -954,12 +959,12 @@ static void build_dock_tabs(ui_console_t *ui, lv_obj_t *bar, bool is_left)
 		if (ui->mod_side[i] != side) continue;
 		bool act = ((ui_module_id_t)i == active);
 		lv_obj_t *tb = lv_button_create(bar);
-		lv_obj_set_size(tb, LV_SIZE_CONTENT, ui->met.tab_h - 6);
+		lv_obj_set_size(tb, LV_SIZE_CONTENT, ui->met.tab_h - 8);
 		style_clean_box(tb, act ? ui->pal->bg_tab_active : ui->pal->bg_tab,
-		                act ? ui->pal->border_focus : ui->pal->border_bezel, 1, 6);
+		                act ? ui->pal->border_focus : ui->pal->border_bezel, 1, ui->hidpi ? 12 : 6);
 		lv_obj_t *tl = lv_label_create(tb);
 		lv_label_set_text(tl, g_mod_names[i]);
-		lv_obj_set_style_text_font(tl, ui->met.font_label, 0);
+		lv_obj_set_style_text_font(tl, ui->hidpi ? ui->met.font_small : ui->met.font_label, 0);
 		lv_obj_set_style_text_color(tl, ui_col(act ? 0xFFFFFFu : ui->pal->fg_primary), 0);
 		lv_obj_center(tl);
 		lv_obj_set_user_data(tb, (void *)(intptr_t)i);
@@ -968,21 +973,21 @@ static void build_dock_tabs(ui_console_t *ui, lv_obj_t *bar, bool is_left)
 
 	/* MOVE & CLOSE controls */
 	lv_obj_t *mv = lv_button_create(bar);
-	lv_obj_set_size(mv, LV_SIZE_CONTENT, ui->met.tab_h - 6);
-	style_clean_box(mv, ui->pal->bg_softkey, ui->pal->border_softkey, 1, 5);
+	lv_obj_set_size(mv, LV_SIZE_CONTENT, ui->met.tab_h - 8);
+	style_clean_box(mv, ui->pal->bg_softkey, ui->pal->border_softkey, 1, ui->hidpi ? 10 : 5);
 	lv_obj_t *ml = lv_label_create(mv);
 	lv_label_set_text(ml, is_left ? "MOVE>" : "<MOVE");
-	lv_obj_set_style_text_font(ml, ui->met.font_label, 0);
+	lv_obj_set_style_text_font(ml, ui->hidpi ? ui->met.font_small : ui->met.font_label, 0);
 	lv_obj_set_style_text_color(ml, ui_col(ui->pal->fg_legend), 0);
 	lv_obj_center(ml);
 	lv_obj_add_event_cb(mv, is_left ? on_move_right : on_move_left, LV_EVENT_CLICKED, ui);
 
 	lv_obj_t *cl = lv_button_create(bar);
-	lv_obj_set_size(cl, ui->met.tab_h - 6, ui->met.tab_h - 6);
+	lv_obj_set_size(cl, ui->met.tab_h - 8, ui->met.tab_h - 8);
 	style_clean_box(cl, ui->pal->bg_softkey, ui->pal->border_softkey, 1, 0);
 	lv_obj_t *xl = lv_label_create(cl);
 	lv_label_set_text(xl, "X");
-	lv_obj_set_style_text_font(xl, ui->met.font_label, 0);
+	lv_obj_set_style_text_font(xl, ui->hidpi ? ui->met.font_small : ui->met.font_label, 0);
 	lv_obj_set_style_text_color(xl, ui_col(ui->pal->fg_primary), 0);
 	lv_obj_center(xl);
 	lv_obj_add_event_cb(cl, is_left ? on_close_left : on_close_right, LV_EVENT_CLICKED, ui);
@@ -1009,7 +1014,7 @@ static void rebuild_layout(ui_console_t *ui)
 		lv_obj_set_size(ui->dashboard, ui->w - ui->met.pad * 2, body_h);
 		lv_obj_clean(ui->dash_grid);
 		for (int i = 0; i < UI_MOD_COUNT; i++) {
-			lv_obj_t *cb = make_hw_btn(ui->dash_grid, "CARD", g_mod_names[i], 106, ui->met.tile_min_h,
+			lv_obj_t *cb = make_hw_btn(ui->dash_grid, "CARD", g_mod_names[i], ui->hidpi ? 164 : 106, ui->met.tile_min_h,
 			                           ui, ui->dash_cards[i], on_dash_toggle_card, ui);
 			lv_obj_set_user_data(cb, (void *)(intptr_t)i);
 		}
@@ -1021,13 +1026,15 @@ static void rebuild_layout(ui_console_t *ui)
 	int32_t avail_w = ui->w - ui->met.pad * 2;
 	int32_t lw = 0, rw = 0;
 	if (ui->left_open && ui->right_open) {
-		lw = (int32_t)((float)avail_w * 0.56f) - ui->met.gap / 2;
+		float split = ui->hidpi ? 0.50f : 0.56f;
+		lw = (int32_t)((float)avail_w * split) - ui->met.gap / 2;
 		rw = avail_w - lw - ui->met.gap;
 	} else if (ui->left_open) {
 		lw = avail_w;
 	} else {
 		rw = avail_w;
 	}
+	int32_t pan_chrome_h = ui->met.pan_bar_h + ui->met.pan_spots_h + 12;
 
 	if (ui->left_open) {
 		lv_obj_clear_flag(ui->dock_left, LV_OBJ_FLAG_HIDDEN);
@@ -1040,7 +1047,7 @@ static void rebuild_layout(ui_console_t *ui)
 		lv_obj_set_size(ui->cont_left, lw - 2, ch);
 		lv_obj_set_size(aw, lw - 4, ch - 2);
 		if (ui->left_active == UI_MOD_PAN && ui->pan)
-			ui_panadapter_resize(ui->pan, lw - 10, ch - 68);
+			ui_panadapter_resize(ui->pan, lw - 10, ch - pan_chrome_h);
 	} else {
 		lv_obj_add_flag(ui->dock_left, LV_OBJ_FLAG_HIDDEN);
 	}
@@ -1056,7 +1063,7 @@ static void rebuild_layout(ui_console_t *ui)
 		lv_obj_set_size(ui->cont_right, rw - 2, ch);
 		lv_obj_set_size(aw, rw - 4, ch - 2);
 		if (ui->right_active == UI_MOD_PAN && ui->pan)
-			ui_panadapter_resize(ui->pan, rw - 10, ch - 68);
+			ui_panadapter_resize(ui->pan, rw - 10, ch - pan_chrome_h);
 	} else {
 		lv_obj_add_flag(ui->dock_right, LV_OBJ_FLAG_HIDDEN);
 	}
@@ -1129,19 +1136,21 @@ static void build_chrome(ui_console_t *ui)
 	lv_obj_set_flex_flow(ui->top_strip, LV_FLEX_FLOW_ROW);
 	lv_obj_set_flex_align(ui->top_strip, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 	lv_obj_set_scroll_dir(ui->top_strip, LV_DIR_HOR);
-	lv_obj_set_style_pad_gap(ui->top_strip, 3, 0);
+	lv_obj_set_style_pad_gap(ui->top_strip, ui->hidpi ? 4 : 3, 0);
 
 	int32_t bw = ui->met.top_btn_w;
 	int32_t bh = ui->met.top_btn_h;
-	ui->btn_dock_l = make_hw_btn(ui->top_strip, "DK", "L",    (bw * 3) / 4, bh, ui, ui->left_open, on_toggle_dock_l, ui);
-	ui->btn_dock_r = make_hw_btn(ui->top_strip, "DK", "R",    (bw * 3) / 4, bh, ui, ui->right_open, on_toggle_dock_r, ui);
-	ui->btn_dash   = make_hw_btn(ui->top_strip, "VW", "DASH", bw, bh, ui, false, on_toggle_dash, ui);
-	ui->btn_tune   = make_hw_btn(ui->top_strip, "CW", "TUNE", bw, bh, ui, false, on_tune_btn, ui);
-	ui->btn_tx     = make_hw_btn(ui->top_strip, "RF", "TX",   bw, bh, ui, false, on_tx_btn, ui);
-	ui->btn_mute   = make_hw_btn(ui->top_strip, "SP", "MUTE", bw, bh, ui, false, on_mute_btn, ui);
-	ui->btn_af     = make_hw_btn(ui->top_strip, "VR", "AF",   (bw * 5) / 6, bh, ui, false, on_af_btn, ui);
+	int32_t w_dk = ui->hidpi ? 74 : (bw * 3) / 4;
+	int32_t w_vr = ui->hidpi ? 82 : (bw * 5) / 6;
+	ui->btn_dock_l = make_hw_btn(ui->top_strip, "DK", "L",    w_dk, bh, ui, ui->left_open, on_toggle_dock_l, ui);
+	ui->btn_dock_r = make_hw_btn(ui->top_strip, "DK", "R",    w_dk, bh, ui, ui->right_open, on_toggle_dock_r, ui);
+	ui->btn_dash   = make_hw_btn(ui->top_strip, "VW", "DASH", bw,   bh, ui, false, on_toggle_dash, ui);
+	ui->btn_tune   = make_hw_btn(ui->top_strip, "CW", "TUNE", bw,   bh, ui, false, on_tune_btn, ui);
+	ui->btn_tx     = make_hw_btn(ui->top_strip, "RF", "TX",   bw,   bh, ui, false, on_tx_btn, ui);
+	ui->btn_mute   = make_hw_btn(ui->top_strip, "SP", "MUTE", bw,   bh, ui, false, on_mute_btn, ui);
+	ui->btn_af     = make_hw_btn(ui->top_strip, "VR", "AF",   w_vr, bh, ui, false, on_af_btn, ui);
 	const char *gain_lbl = rig_has_cap(&ui->caps, RIG_CAP_RF_GAIN) ? "RF" : "IF";
-	ui->btn_gain   = make_hw_btn(ui->top_strip, "GN", gain_lbl, (bw * 5) / 6, bh, ui, false, on_gain_btn, ui);
+	ui->btn_gain   = make_hw_btn(ui->top_strip, "GN", gain_lbl, w_vr, bh, ui, false, on_gain_btn, ui);
 
 	/* Body holding Left/Right IDE docks & Custom Dashboard */
 	ui->body = lv_obj_create(ui->screen);
@@ -1206,8 +1215,10 @@ static void build_chrome(ui_console_t *ui)
 	lv_obj_set_style_text_color(ui->focus_lbl, ui_col(ui->pal->led_active), 0);
 	lv_label_set_text(ui->focus_lbl, "AF");
 
+	int32_t fbtn_h = ui->met.focus_h - 16;
+
 	lv_obj_t *dec_b = lv_button_create(ui->focus_overlay);
-	lv_obj_set_size(dec_b, 40, ui->met.focus_h - 18);
+	lv_obj_set_size(dec_b, ui->hidpi ? 82 : 40, fbtn_h);
 	style_clean_box(dec_b, ui->pal->bg_softkey, ui->pal->border_softkey, 1, 0);
 	lv_obj_t *dl = lv_label_create(dec_b);
 	lv_label_set_text(dl, "-");
@@ -1218,7 +1229,7 @@ static void build_chrome(ui_console_t *ui)
 	lv_obj_add_event_cb(dec_b, on_focus_step, LV_EVENT_CLICKED, ui);
 
 	ui->focus_slider = lv_slider_create(ui->focus_overlay);
-	lv_obj_set_height(ui->focus_slider, 20);
+	lv_obj_set_height(ui->focus_slider, ui->hidpi ? 32 : 20);
 	lv_obj_set_flex_grow(ui->focus_slider, 1);
 	lv_obj_set_style_bg_color(ui->focus_slider, ui_col(ui->pal->bg_recessed), LV_PART_MAIN);
 	lv_obj_set_style_bg_color(ui->focus_slider, ui_col(ui->pal->led_active), LV_PART_INDICATOR);
@@ -1226,7 +1237,7 @@ static void build_chrome(ui_console_t *ui)
 	lv_obj_add_event_cb(ui->focus_slider, on_focus_slider, LV_EVENT_VALUE_CHANGED, ui);
 
 	lv_obj_t *inc_b = lv_button_create(ui->focus_overlay);
-	lv_obj_set_size(inc_b, 40, ui->met.focus_h - 18);
+	lv_obj_set_size(inc_b, ui->hidpi ? 82 : 40, fbtn_h);
 	style_clean_box(inc_b, ui->pal->bg_softkey, ui->pal->border_softkey, 1, 0);
 	lv_obj_t *il = lv_label_create(inc_b);
 	lv_label_set_text(il, "+");
@@ -1237,30 +1248,32 @@ static void build_chrome(ui_console_t *ui)
 	lv_obj_add_event_cb(inc_b, on_focus_step, LV_EVENT_CLICKED, ui);
 
 	ui->focus_val_lbl = lv_label_create(ui->focus_overlay);
-	lv_obj_set_width(ui->focus_val_lbl, 68);
+	lv_obj_set_width(ui->focus_val_lbl, ui->hidpi ? 104 : 68);
 	lv_obj_set_style_text_font(ui->focus_val_lbl, ui->met.font_value, 0);
 	lv_obj_set_style_text_color(ui->focus_val_lbl, ui_col(ui->pal->fg_primary), 0);
 
 	ui->focus_tog_btn = lv_button_create(ui->focus_overlay);
-	lv_obj_set_size(ui->focus_tog_btn, 46, ui->met.focus_h - 18);
+	lv_obj_set_size(ui->focus_tog_btn, ui->hidpi ? 92 : 46, fbtn_h);
 	style_clean_box(ui->focus_tog_btn, ui->pal->bg_softkey_active, ui->pal->border_focus, 1, 0);
 	ui->focus_tog_lbl = lv_label_create(ui->focus_tog_btn);
+	lv_obj_set_style_text_font(ui->focus_tog_lbl, ui->hidpi ? ui->met.font_small : ui->met.font_label, 0);
 	lv_obj_set_style_text_color(ui->focus_tog_lbl, ui_col(0xFFFFFFu), 0);
 	lv_obj_center(ui->focus_tog_lbl);
 	lv_obj_add_event_cb(ui->focus_tog_btn, on_focus_toggle, LV_EVENT_CLICKED, ui);
 
 	lv_obj_t *xb = lv_button_create(ui->focus_overlay);
-	lv_obj_set_size(xb, 38, ui->met.focus_h - 18);
+	lv_obj_set_size(xb, ui->hidpi ? 78 : 38, fbtn_h);
 	style_clean_box(xb, ui->pal->tx_bg, ui->pal->border_softkey, 1, 0);
 	lv_obj_t *xl = lv_label_create(xb);
 	lv_label_set_text(xl, "X");
+	lv_obj_set_style_text_font(xl, ui->hidpi ? ui->met.font_value : ui->met.font_small, 0);
 	lv_obj_set_style_text_color(xl, ui_col(0xFFFFFFu), 0);
 	lv_obj_center(xl);
 	lv_obj_add_event_cb(xb, on_focus_close, LV_EVENT_CLICKED, ui);
 
 	/* Direct Frequency Keypad Overlay */
 	ui->keypad_overlay = lv_obj_create(ui->screen);
-	lv_obj_set_size(ui->keypad_overlay, 260, 290);
+	lv_obj_set_size(ui->keypad_overlay, ui->hidpi ? 430 : 260, ui->hidpi ? 460 : 290);
 	lv_obj_center(ui->keypad_overlay);
 	style_clean_box(ui->keypad_overlay, ui->pal->bg_dock_hdr, ui->pal->border_focus, 2, 8);
 	lv_obj_set_flex_flow(ui->keypad_overlay, LV_FLEX_FLOW_COLUMN);
@@ -1274,16 +1287,20 @@ static void build_chrome(ui_console_t *ui)
 
 	lv_obj_t *kg = lv_obj_create(ui->keypad_overlay);
 	lv_obj_set_size(kg, LV_PCT(100), LV_SIZE_CONTENT);
-	style_clean_box(kg, ui->pal->bg_panel, ui->pal->border_bezel, 1, 4);
+	style_clean_box(kg, ui->pal->bg_panel, ui->pal->border_bezel, 1, ui->hidpi ? 6 : 4);
+	lv_obj_set_style_pad_gap(kg, ui->hidpi ? 6 : 2, 0);
 	lv_obj_set_flex_flow(kg, LV_FLEX_FLOW_ROW_WRAP);
 	static const char *keys[] = { "7","8","9","CLR","4","5","6","X","1","2","3",".","0","00","ENT" };
 	for (int i = 0; i < 15; i++) {
 		lv_obj_t *kb = lv_button_create(kg);
-		lv_obj_set_size(kb, !strcmp(keys[i], "ENT") ? 110 : 52, 42);
+		int32_t kw = ui->hidpi ? (!strcmp(keys[i], "ENT") ? 194 : 94) : (!strcmp(keys[i], "ENT") ? 110 : 52);
+		int32_t kh = ui->hidpi ? 82 : 42;
+		lv_obj_set_size(kb, kw, kh);
 		style_clean_box(kb, !strcmp(keys[i], "ENT") ? ui->pal->bg_softkey_active : ui->pal->bg_softkey,
 		                ui->pal->border_softkey, 1, 0);
 		lv_obj_t *kl = lv_label_create(kb);
 		lv_label_set_text(kl, keys[i]);
+		if (ui->hidpi) lv_obj_set_style_text_font(kl, ui->met.font_value, 0);
 		lv_obj_set_style_text_color(kl, ui_col(ui->pal->fg_primary), 0);
 		lv_obj_center(kl);
 		lv_obj_set_user_data(kb, (void *)keys[i]);

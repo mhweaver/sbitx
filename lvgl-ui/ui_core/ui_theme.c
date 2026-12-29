@@ -209,28 +209,36 @@ void ui_metrics_compute(ui_metrics_t *m, int32_t w, int32_t h, bool hidpi)
 	m->hidpi = hidpi;
 
 	if (hidpi) {
-		/* M5Stack Tab5 (1280x720 @ ~294 PPI): target ~8-10mm+ physical touch heights */
-		m->top_bar_h = 80;
-		m->dock_hdr_h = 44;
-		m->tile_min_h = 64;
-		m->tab_h = 44;
-		m->pad = 6;
+		/* M5Stack Tab5 (5" 1280x720 @ ~294 PPI = 11.56 px/mm): true finger-friendly ~7-9.5mm targets */
+		m->top_bar_h = 100;
+		m->dock_hdr_h = 70;
+		m->tile_w = 148;
+		m->tile_min_h = 104;
+		m->tab_h = 70;
+		m->pad = 5;
 		m->gap = 5;
-		m->vfo_w = 340;
-		m->smeter_w = 270;
-		m->smeter_h = 68;
-		m->top_btn_w = 68;
-		m->top_btn_h = 64;
-		m->focus_h = 74;
-		m->font_vfo = &lv_font_montserrat_36;
+		m->vfo_w = 320;
+		m->smeter_w = 224;
+		m->smeter_h = 88;
+		m->top_btn_w = 88;
+		m->top_btn_h = 88;
+		m->focus_h = 108;
+		m->pan_bar_h = 64;
+		m->pan_btn_w = 68;
+		m->pan_btn_h = 56;
+		m->pan_spots_h = 60;
+		m->pan_spot_btn_h = 52;
+		m->picker_btn_h = 64;
+		m->font_vfo = &lv_font_montserrat_40;
 		m->font_vfo_b = &lv_font_montserrat_16;
-		m->font_value = &lv_font_montserrat_18;
-		m->font_label = &lv_font_montserrat_12;
-		m->font_small = &lv_font_montserrat_12;
+		m->font_value = &lv_font_montserrat_20;
+		m->font_label = &lv_font_montserrat_14;
+		m->font_small = &lv_font_montserrat_16;
 	} else if (w <= 860 || h <= 520) {
 		/* sBitx Pi Gen 1 (800x480) */
 		m->top_bar_h = 58;
 		m->dock_hdr_h = 30;
+		m->tile_w = 84;
 		m->tile_min_h = 44;
 		m->tab_h = 30;
 		m->pad = 3;
@@ -241,6 +249,12 @@ void ui_metrics_compute(ui_metrics_t *m, int32_t w, int32_t h, bool hidpi)
 		m->top_btn_w = 46;
 		m->top_btn_h = 46;
 		m->focus_h = 56;
+		m->pan_bar_h = 28;
+		m->pan_btn_w = 38;
+		m->pan_btn_h = 22;
+		m->pan_spots_h = 28;
+		m->pan_spot_btn_h = 22;
+		m->picker_btn_h = 30;
 		m->font_vfo = &lv_font_montserrat_24;
 		m->font_vfo_b = &lv_font_montserrat_12;
 		m->font_value = &lv_font_montserrat_14;
@@ -250,6 +264,7 @@ void ui_metrics_compute(ui_metrics_t *m, int32_t w, int32_t h, bool hidpi)
 		/* Desktop / sBitx Pi Gen 2 (1280x720 standard) */
 		m->top_bar_h = 68;
 		m->dock_hdr_h = 34;
+		m->tile_w = 102;
 		m->tile_min_h = 52;
 		m->tab_h = 34;
 		m->pad = 5;
@@ -260,6 +275,12 @@ void ui_metrics_compute(ui_metrics_t *m, int32_t w, int32_t h, bool hidpi)
 		m->top_btn_w = 60;
 		m->top_btn_h = 54;
 		m->focus_h = 64;
+		m->pan_bar_h = 28;
+		m->pan_btn_w = 38;
+		m->pan_btn_h = 22;
+		m->pan_spots_h = 28;
+		m->pan_spot_btn_h = 22;
+		m->picker_btn_h = 30;
 		m->font_vfo = &lv_font_montserrat_32;
 		m->font_vfo_b = &lv_font_montserrat_14;
 		m->font_value = &lv_font_montserrat_16;

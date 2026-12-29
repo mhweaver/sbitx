@@ -73,6 +73,7 @@ typedef struct {
 	bool hidpi;
 	int32_t top_bar_h;
 	int32_t dock_hdr_h;
+	int32_t tile_w;
 	int32_t tile_min_h;
 	int32_t tab_h;
 	int32_t pad;
@@ -83,6 +84,12 @@ typedef struct {
 	int32_t top_btn_w;
 	int32_t top_btn_h;
 	int32_t focus_h;
+	int32_t pan_bar_h;
+	int32_t pan_btn_w;
+	int32_t pan_btn_h;
+	int32_t pan_spots_h;
+	int32_t pan_spot_btn_h;
+	int32_t picker_btn_h;
 	const lv_font_t *font_vfo;
 	const lv_font_t *font_vfo_b;
 	const lv_font_t *font_value;

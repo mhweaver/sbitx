@@ -68,7 +68,8 @@ static void check_profile(int32_t w, int32_t h, bool hidpi, const char *label)
 	assert(!ls.dashboard_visible);
 	assert(ls.left_dock_open && ls.right_dock_open);
 	if (hidpi) {
-		assert(ls.min_softkey_h >= 60); /* Tab5 ~8-10mm+ target */
+		assert(ls.min_softkey_h >= 96); /* Tab5 ~8-9mm+ target */
+		assert(ls.top_bar_clipped == 0);
 		assert(ui_console_get_hidpi(ui) == true);
 		assert(ui_console_get_width(ui) == UI_TAB5_WIDTH);
 		assert(ui_console_get_height(ui) == UI_TAB5_HEIGHT);
@@ -164,7 +165,7 @@ static void check_profile(int32_t w, int32_t h, bool hidpi, const char *label)
 		assert(hctx.last_w == UI_TAB5_WIDTH && hctx.last_h == UI_TAB5_HEIGHT);
 		assert(ui_console_get_width(ui) == UI_TAB5_WIDTH && ui_console_get_height(ui) == UI_TAB5_HEIGHT);
 		ui_console_get_layout_stats(ui, &ls);
-		assert(ls.top_bar_overlaps == 0 && ls.min_softkey_h >= 60);
+		assert(ls.top_bar_overlaps == 0 && ls.top_bar_clipped == 0 && ls.min_softkey_h >= 96);
 
 		hctx.called = false;
 		ui_console_set_hidpi(ui, false);
