@@ -105,6 +105,14 @@ void ui_console_reset_layout(ui_console_t *ui);
 bool ui_console_is_osk_visible(const ui_console_t *ui);
 bool ui_console_verify_osk_no_overlap(ui_console_t *ui, int field_idx);
 
+bool ui_console_is_dragging(const ui_console_t *ui);
+bool ui_console_get_drag_ghost_rect(const ui_console_t *ui, int32_t *x, int32_t *y, int32_t *w, int32_t *h);
+bool ui_console_get_deck_tile_rect(const ui_console_t *ui, int deck_idx, int slot_idx, int32_t *x, int32_t *y, int32_t *w, int32_t *h);
+bool ui_console_get_deck_tile_id(const ui_console_t *ui, int deck_idx, int slot_idx, char *out, size_t out_sz);
+bool ui_console_get_top_bar_item_rect(const ui_console_t *ui, int slot_idx, int32_t *x, int32_t *y, int32_t *w, int32_t *h);
+bool ui_console_get_top_bar_id(const ui_console_t *ui, int slot_idx, char *out, size_t out_sz);
+bool ui_console_get_tab_rect(const ui_console_t *ui, ui_module_id_t mod, int32_t *x, int32_t *y, int32_t *w, int32_t *h);
+
 void ui_console_arm_tile_by_id(ui_console_t *ui, const char *tile_id);
 void ui_console_disarm_focus(ui_console_t *ui);
 void ui_console_show_keypad(ui_console_t *ui, bool show);

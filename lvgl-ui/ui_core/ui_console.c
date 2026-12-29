@@ -147,6 +147,8 @@ struct ui_console {
 	bool drag_suppress_click;
 	int drag_deck_idx;
 	int drag_from_idx;
+	int32_t drag_grab_dx;
+	int32_t drag_grab_dy;
 	char drag_id[UI_ID_SZ];
 	char drag_label[24];
 	ui_module_id_t drag_mod;
@@ -833,6 +835,22 @@ static void style_src_as_slot(ui_console_t *ui, lv_obj_t *obj, bool is_slot)
 	}
 }
 
+static void on_drag_src_event(lv_event_t *e);
+
+static void position_drag_ghost(ui_console_t *ui, int32_t x, int32_t y)
+{
+	if (!ui || !ui->drag_ghost) return;
+	int32_t gw = lv_obj_get_width(ui->drag_ghost);
+	int32_t gh = lv_obj_get_height(ui->drag_ghost);
+	int32_t gx = x - ui->drag_grab_dx - gw / 2;
+	int32_t gy = y - ui->drag_grab_dy - gh / 2 - 8;
+	if (gx < 0) gx = 0;
+	if (gy < 0) gy = 0;
+	if (ui->w > gw && gx > ui->w - gw) gx = ui->w - gw;
+	if (ui->h > gh && gy > ui->h - gh) gy = ui->h - gh;
+	lv_obj_set_pos(ui->drag_ghost, gx, gy);
+}
+
 static void start_drag(ui_console_t *ui, ui_drag_kind_t kind, lv_obj_t *src_obj,
                        const char *label, int deck_idx, int from_idx,
                        const char *id, ui_module_id_t mod)
@@ -847,6 +865,15 @@ static void start_drag(ui_console_t *ui, ui_drag_kind_t kind, lv_obj_t *src_obj,
 	snprintf(ui->drag_id, sizeof(ui->drag_id), "%s", id ? id : "");
 	snprintf(ui->drag_label, sizeof(ui->drag_label), "%s", label ? label : "");
 
+	/* Prevent scrollable ancestors from hijacking the drag gesture */
+	lv_obj_clear_flag(src_obj, LV_OBJ_FLAG_SCROLL_CHAIN);
+	/* LVGL v9.2.2 only delivers LV_EVENT_PRESSING to the pressed widget, not indev callbacks */
+	lv_obj_add_event_cb(src_obj, on_drag_src_event, LV_EVENT_PRESSING, ui);
+	lv_obj_add_event_cb(src_obj, on_drag_src_event, LV_EVENT_RELEASED, ui);
+	lv_obj_add_event_cb(src_obj, on_drag_src_event, LV_EVENT_PRESS_LOST, ui);
+
+	lv_area_t sa;
+	lv_obj_get_coords(src_obj, &sa);
 	int32_t sw = lv_obj_get_width(src_obj);
 	int32_t sh = lv_obj_get_height(src_obj);
 	if (sw < 64) sw = 64;
@@ -856,18 +883,26 @@ static void start_drag(ui_console_t *ui, ui_drag_kind_t kind, lv_obj_t *src_obj,
 	lv_obj_set_style_border_color(ui->drag_ghost, ui_col(ui->pal->border_focus), 0);
 	lv_label_set_text(ui->drag_ghost_lbl, ui->drag_label);
 
-	/* Lift ghost immediately at current pointer position */
+	/* Compute grab offset relative to source center so ghost lifts cleanly without jumping */
 	lv_point_t pt;
 	lv_indev_t *indev = lv_indev_active();
+	if (!indev) indev = ui->ptr_indev;
 	if (indev) {
 		lv_indev_get_point(indev, &pt);
 	} else {
-		lv_area_t a;
-		lv_obj_get_coords(src_obj, &a);
-		pt.x = (a.x1 + a.x2) / 2;
-		pt.y = (a.y1 + a.y2) / 2;
+		pt.x = (sa.x1 + sa.x2) / 2;
+		pt.y = (sa.y1 + sa.y2) / 2;
 	}
-	lv_obj_set_pos(ui->drag_ghost, pt.x - (sw + 6) / 2, pt.y - (sh + 6) / 2);
+	int32_t dx = pt.x - (sa.x1 + sa.x2) / 2;
+	int32_t dy = pt.y - (sa.y1 + sa.y2) / 2;
+	if (dx < -sw / 2) dx = -sw / 2;
+	if (dx >  sw / 2) dx =  sw / 2;
+	if (dy < -sh / 2) dy = -sh / 2;
+	if (dy >  sh / 2) dy =  sh / 2;
+	ui->drag_grab_dx = dx;
+	ui->drag_grab_dy = dy;
+
+	position_drag_ghost(ui, pt.x, pt.y);
 	lv_obj_clear_flag(ui->drag_ghost, LV_OBJ_FLAG_HIDDEN);
 	lv_obj_move_foreground(ui->drag_ghost);
 
@@ -900,9 +935,8 @@ static int32_t find_insert_idx_hor(lv_obj_t *bar, lv_obj_t *skip, int32_t x, int
 static void update_drag_visual(ui_console_t *ui, int32_t x, int32_t y)
 {
 	if (!ui || ui->drag_kind == UI_DRAG_NONE || !ui->drag_ghost) return;
-	int32_t gw = lv_obj_get_width(ui->drag_ghost);
-	int32_t gh = lv_obj_get_height(ui->drag_ghost);
-	lv_obj_set_pos(ui->drag_ghost, x - gw / 2, y - gh / 2);
+	position_drag_ghost(ui, x, y);
+	lv_obj_move_foreground(ui->drag_ghost);
 
 	if (ui->drag_kind == UI_DRAG_DECK_TILE) {
 		if (y <= ui->met.top_bar_h + 18 && ui->top_strip) {
@@ -912,30 +946,54 @@ static void update_drag_visual(ui_console_t *ui, int32_t x, int32_t y)
 			lv_label_set_text(ui->drag_ghost_lbl, gtxt);
 			lv_obj_set_style_bg_color(ui->drag_ghost, ui_col(ui->pal->bg_softkey_active), 0);
 
+			bool created = false;
 			if (!ui->drag_top_placeholder || !lv_obj_is_valid(ui->drag_top_placeholder)) {
 				ui->drag_top_placeholder = lv_obj_create(ui->top_strip);
 				lv_obj_set_size(ui->drag_top_placeholder, ui->met.top_btn_w, ui->met.top_btn_h);
 				style_clean_box(ui->drag_top_placeholder, ui->pal->bg_softkey_active, ui->pal->border_focus, 2, 0);
 				lv_obj_set_style_bg_opa(ui->drag_top_placeholder, LV_OPA_40, 0);
 				lv_obj_clear_flag(ui->drag_top_placeholder, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+				created = true;
 			}
 			int32_t target = find_insert_idx_hor(ui->top_strip, ui->drag_top_placeholder, x, 2, false);
-			lv_obj_move_to_index(ui->drag_top_placeholder, target);
+			if (created || lv_obj_get_index(ui->drag_top_placeholder) != target) {
+				lv_obj_move_to_index(ui->drag_top_placeholder, target);
+				lv_obj_update_layout(ui->top_strip);
+			}
 		} else {
-			remove_top_placeholder(ui);
+			if (ui->drag_top_placeholder && lv_obj_is_valid(ui->drag_top_placeholder)) {
+				remove_top_placeholder(ui);
+				if (ui->top_strip) lv_obj_update_layout(ui->top_strip);
+			}
 			lv_label_set_text(ui->drag_ghost_lbl, ui->drag_label);
 			/* Dynamically reorder sibling deck tiles as finger moves */
 			int d = ui->drag_deck_idx;
 			if (d >= 0 && d < 3 && ui->deck_grid[d] && ui->drag_src_obj && lv_obj_is_valid(ui->drag_src_obj)) {
 				uint32_t cnt = lv_obj_get_child_count(ui->deck_grid[d]);
+				bool matched = false;
 				for (uint32_t i = 0; i < cnt; i++) {
 					lv_obj_t *ch = lv_obj_get_child(ui->deck_grid[d], i);
 					if (ch == ui->drag_src_obj) continue;
 					lv_area_t a;
 					lv_obj_get_coords(ch, &a);
 					if (x >= a.x1 && x <= a.x2 && y >= a.y1 && y <= a.y2) {
-						lv_obj_move_to_index(ui->drag_src_obj, (int32_t)i);
+						if (lv_obj_get_index(ui->drag_src_obj) != (int32_t)i) {
+							lv_obj_move_to_index(ui->drag_src_obj, (int32_t)i);
+							lv_obj_update_layout(ui->deck_grid[d]);
+						}
+						matched = true;
 						break;
+					}
+				}
+				if (!matched && cnt > 0 && point_in_obj(ui->deck_grid[d], x, y)) {
+					lv_obj_t *last = lv_obj_get_child(ui->deck_grid[d], cnt - 1);
+					lv_area_t la;
+					lv_obj_get_coords(last, &la);
+					if (y > la.y2 || (y >= la.y1 && x > la.x2)) {
+						if (lv_obj_get_index(ui->drag_src_obj) != (int32_t)(cnt - 1)) {
+							lv_obj_move_to_index(ui->drag_src_obj, (int32_t)(cnt - 1));
+							lv_obj_update_layout(ui->deck_grid[d]);
+						}
 					}
 				}
 			}
@@ -947,31 +1005,47 @@ static void update_drag_visual(ui_console_t *ui, int32_t x, int32_t y)
 			                              ui_col(over_trash ? 0xFFFFFFu : ui->pal->border_focus), 0);
 		}
 		if (over_trash) {
-			if (ui->drag_src_obj && lv_obj_is_valid(ui->drag_src_obj))
+			if (ui->drag_src_obj && lv_obj_is_valid(ui->drag_src_obj) &&
+			    !lv_obj_has_flag(ui->drag_src_obj, LV_OBJ_FLAG_HIDDEN)) {
 				lv_obj_add_flag(ui->drag_src_obj, LV_OBJ_FLAG_HIDDEN);
+				if (ui->top_strip) lv_obj_update_layout(ui->top_strip);
+			}
 			char gtxt[40];
 			snprintf(gtxt, sizeof(gtxt), LV_SYMBOL_TRASH " %s", ui->drag_label);
 			lv_label_set_text(ui->drag_ghost_lbl, gtxt);
 			lv_obj_set_style_bg_color(ui->drag_ghost, ui_col(ui->pal->tx_bg), 0);
 		} else {
 			if (ui->drag_src_obj && lv_obj_is_valid(ui->drag_src_obj)) {
-				lv_obj_clear_flag(ui->drag_src_obj, LV_OBJ_FLAG_HIDDEN);
+				bool unhid = false;
+				if (lv_obj_has_flag(ui->drag_src_obj, LV_OBJ_FLAG_HIDDEN)) {
+					lv_obj_clear_flag(ui->drag_src_obj, LV_OBJ_FLAG_HIDDEN);
+					unhid = true;
+				}
 				int32_t target = find_insert_idx_hor(ui->top_strip, ui->drag_src_obj, x, 2, false);
-				lv_obj_move_to_index(ui->drag_src_obj, target);
+				if (unhid || lv_obj_get_index(ui->drag_src_obj) != target) {
+					lv_obj_move_to_index(ui->drag_src_obj, target);
+					lv_obj_update_layout(ui->top_strip);
+				}
 			}
 			lv_label_set_text(ui->drag_ghost_lbl, ui->drag_label);
 			lv_obj_set_style_bg_color(ui->drag_ghost, ui_col(ui->pal->bg_softkey_active), 0);
 		}
 	} else if (ui->drag_kind == UI_DRAG_DOCK_TAB && ui->drag_src_obj && lv_obj_is_valid(ui->drag_src_obj)) {
-		lv_obj_t *dst_bar = lv_obj_get_parent(ui->drag_src_obj);
+		lv_obj_t *old_bar = lv_obj_get_parent(ui->drag_src_obj);
+		lv_obj_t *dst_bar = old_bar;
 		if (point_in_obj(ui->dock_left, x, y) || point_in_obj(ui->tabs_left, x, y)) dst_bar = ui->tabs_left;
 		else if (point_in_obj(ui->dock_right, x, y) || point_in_obj(ui->tabs_right, x, y)) dst_bar = ui->tabs_right;
-		if (dst_bar && dst_bar != lv_obj_get_parent(ui->drag_src_obj)) {
+		if (dst_bar && dst_bar != old_bar) {
 			lv_obj_set_parent(ui->drag_src_obj, dst_bar);
+			if (old_bar) lv_obj_update_layout(old_bar);
+			lv_obj_update_layout(dst_bar);
 		}
 		if (dst_bar) {
 			int32_t target = find_insert_idx_hor(dst_bar, ui->drag_src_obj, x, 0, true);
-			lv_obj_move_to_index(ui->drag_src_obj, target);
+			if (lv_obj_get_index(ui->drag_src_obj) != target) {
+				lv_obj_move_to_index(ui->drag_src_obj, target);
+				lv_obj_update_layout(dst_bar);
+			}
 		}
 	}
 }
@@ -986,6 +1060,8 @@ static void finish_drag(ui_console_t *ui, int32_t x, int32_t y)
 	if (ui->drag_trash) lv_obj_add_flag(ui->drag_trash, LV_OBJ_FLAG_HIDDEN);
 
 	if (ui->drag_src_obj && lv_obj_is_valid(ui->drag_src_obj)) {
+		lv_obj_remove_event_cb_with_user_data(ui->drag_src_obj, on_drag_src_event, ui);
+		lv_obj_add_flag(ui->drag_src_obj, LV_OBJ_FLAG_SCROLL_CHAIN);
 		lv_obj_clear_flag(ui->drag_src_obj, LV_OBJ_FLAG_HIDDEN);
 		style_src_as_slot(ui, ui->drag_src_obj, false);
 	}
@@ -1073,6 +1149,22 @@ static void finish_drag(ui_console_t *ui, int32_t x, int32_t y)
 	ui->drag_src_obj = NULL;
 }
 
+static void on_drag_src_event(lv_event_t *e)
+{
+	ui_console_t *ui = (ui_console_t *)lv_event_get_user_data(e);
+	if (!ui || ui->drag_kind == UI_DRAG_NONE) return;
+	lv_indev_t *indev = lv_indev_active();
+	if (!indev) indev = ui->ptr_indev;
+	lv_point_t pt = {0, 0};
+	if (indev) lv_indev_get_point(indev, &pt);
+	lv_event_code_t code = lv_event_get_code(e);
+	if (code == LV_EVENT_PRESSING) {
+		update_drag_visual(ui, pt.x, pt.y);
+	} else if (code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST) {
+		finish_drag(ui, pt.x, pt.y);
+	}
+}
+
 static void on_global_indev(lv_event_t *e)
 {
 	ui_console_t *ui = (ui_console_t *)lv_event_get_user_data(e);
@@ -1090,8 +1182,6 @@ static void on_global_indev(lv_event_t *e)
 				ui_osk_close(ui->osk);
 			}
 		}
-	} else if (code == LV_EVENT_PRESSING) {
-		if (ui->drag_kind != UI_DRAG_NONE) update_drag_visual(ui, pt.x, pt.y);
 	} else if (code == LV_EVENT_RELEASED) {
 		if (ui->drag_kind != UI_DRAG_NONE) finish_drag(ui, pt.x, pt.y);
 	}
@@ -2860,8 +2950,9 @@ static void build_chrome(ui_console_t *ui)
 	lv_obj_set_size(ui->drag_ghost, ui->hidpi ? 132 : 96, ui->hidpi ? 60 : 40);
 	style_clean_box(ui->drag_ghost, ui->pal->bg_softkey_active, ui->pal->border_focus, 3, 4);
 	lv_obj_set_style_bg_opa(ui->drag_ghost, LV_OPA_90, 0);
-	lv_obj_set_style_shadow_width(ui->drag_ghost, 18, 0);
-	lv_obj_set_style_shadow_opa(ui->drag_ghost, LV_OPA_60, 0);
+	lv_obj_set_style_shadow_width(ui->drag_ghost, 22, 0);
+	lv_obj_set_style_shadow_offset_y(ui->drag_ghost, 6, 0);
+	lv_obj_set_style_shadow_opa(ui->drag_ghost, LV_OPA_70, 0);
 	lv_obj_set_style_shadow_color(ui->drag_ghost, ui_col(0x000000u), 0);
 	lv_obj_clear_flag(ui->drag_ghost, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
 	lv_obj_add_flag(ui->drag_ghost, LV_OBJ_FLAG_HIDDEN | LV_OBJ_FLAG_FLOATING);
@@ -2911,7 +3002,6 @@ ui_console_t *ui_console_create(lv_obj_t *screen, rig_backend_t *backend,
 			ui->ptr_indev = indev;
 			lv_indev_set_long_press_time(indev, 700);
 			lv_indev_add_event_cb(indev, on_global_indev, LV_EVENT_PRESSED, ui);
-			lv_indev_add_event_cb(indev, on_global_indev, LV_EVENT_PRESSING, ui);
 			lv_indev_add_event_cb(indev, on_global_indev, LV_EVENT_RELEASED, ui);
 			break;
 		}
@@ -3255,6 +3345,17 @@ void ui_console_tick(ui_console_t *ui, uint64_t now_ms)
 	ui->backend->ops->get_state(ui->backend, &ui->state);
 	ui->backend->ops->get_meter(ui->backend, &ui->meter);
 
+	/* Belt-and-suspenders active drag tracking in case an input event was dropped */
+	if (ui->drag_kind != UI_DRAG_NONE && ui->ptr_indev) {
+		lv_point_t pt;
+		lv_indev_get_point(ui->ptr_indev, &pt);
+		if (lv_indev_get_state(ui->ptr_indev) == LV_INDEV_STATE_PRESSED) {
+			update_drag_visual(ui, pt.x, pt.y);
+		} else {
+			finish_drag(ui, pt.x, pt.y);
+		}
+	}
+
 	/* Never tear down or rebuild widgets while an active long-press drag owns drag_src_obj */
 	if (ui->drag_kind == UI_DRAG_NONE) {
 		if (ui->dirty_top) { ui->dirty_top = false; rebuild_top_strip(ui); }
@@ -3372,4 +3473,89 @@ void ui_console_get_layout_stats(const ui_console_t *ui, ui_layout_stats_t *out)
 			if (ox && oy) out->top_bar_overlaps++;
 		}
 	}
+}
+
+static bool get_obj_rect(const ui_console_t *ui, lv_obj_t *obj, int32_t *x, int32_t *y, int32_t *w, int32_t *h)
+{
+	if (!ui || !obj || !lv_obj_is_valid(obj)) return false;
+	lv_obj_update_layout(ui->screen);
+	if (lv_obj_has_flag(obj, LV_OBJ_FLAG_HIDDEN)) return false;
+	lv_area_t a;
+	lv_obj_get_coords(obj, &a);
+	if (x) *x = a.x1;
+	if (y) *y = a.y1;
+	if (w) *w = a.x2 - a.x1 + 1;
+	if (h) *h = a.y2 - a.y1 + 1;
+	return true;
+}
+
+bool ui_console_is_dragging(const ui_console_t *ui)
+{
+	return ui && (ui->drag_kind != UI_DRAG_NONE);
+}
+
+bool ui_console_get_drag_ghost_rect(const ui_console_t *ui, int32_t *x, int32_t *y, int32_t *w, int32_t *h)
+{
+	if (!ui || ui->drag_kind == UI_DRAG_NONE) return false;
+	return get_obj_rect(ui, ui->drag_ghost, x, y, w, h);
+}
+
+bool ui_console_get_deck_tile_rect(const ui_console_t *ui, int deck_idx, int slot_idx, int32_t *x, int32_t *y, int32_t *w, int32_t *h)
+{
+	if (!ui || deck_idx < 0 || deck_idx >= 3 || slot_idx < 0 || !ui->deck_grid[deck_idx]) return false;
+	uint32_t cnt = lv_obj_get_child_count(ui->deck_grid[deck_idx]);
+	if ((uint32_t)slot_idx >= cnt) return false;
+	return get_obj_rect(ui, lv_obj_get_child(ui->deck_grid[deck_idx], (uint32_t)slot_idx), x, y, w, h);
+}
+
+bool ui_console_get_deck_tile_id(const ui_console_t *ui, int deck_idx, int slot_idx, char *out, size_t out_sz)
+{
+	if (!ui || !out || out_sz == 0 || deck_idx < 0 || deck_idx >= 3 || slot_idx < 0 || !ui->deck_grid[deck_idx]) return false;
+	out[0] = '\0';
+	uint32_t cnt = lv_obj_get_child_count(ui->deck_grid[deck_idx]);
+	if ((uint32_t)slot_idx >= cnt) return false;
+	lv_obj_t *ch = lv_obj_get_child(ui->deck_grid[deck_idx], (uint32_t)slot_idx);
+	const ui_tile_def_t *t = (const ui_tile_def_t *)lv_obj_get_user_data(ch);
+	if (!t || !t->id) return false;
+	snprintf(out, out_sz, "%s", t->id);
+	return true;
+}
+
+bool ui_console_get_top_bar_item_rect(const ui_console_t *ui, int slot_idx, int32_t *x, int32_t *y, int32_t *w, int32_t *h)
+{
+	if (!ui || slot_idx < 0 || !ui->top_strip) return false;
+	uint32_t child_idx = (uint32_t)(slot_idx + 2);
+	if (child_idx >= lv_obj_get_child_count(ui->top_strip)) return false;
+	return get_obj_rect(ui, lv_obj_get_child(ui->top_strip, child_idx), x, y, w, h);
+}
+
+bool ui_console_get_top_bar_id(const ui_console_t *ui, int slot_idx, char *out, size_t out_sz)
+{
+	if (!ui || !out || out_sz == 0 || slot_idx < 0 || !ui->top_strip) return false;
+	out[0] = '\0';
+	uint32_t child_idx = (uint32_t)(slot_idx + 2);
+	if (child_idx >= lv_obj_get_child_count(ui->top_strip)) return false;
+	lv_obj_t *ch = lv_obj_get_child(ui->top_strip, child_idx);
+	if (ch == ui->drag_top_placeholder) { snprintf(out, out_sz, "_PLACEHOLDER"); return true; }
+	int oi = (int)(intptr_t)lv_obj_get_user_data(ch);
+	if (oi < 0 || oi >= ui->top_item_count) return false;
+	snprintf(out, out_sz, "%s", ui->top_items[oi]);
+	return true;
+}
+
+bool ui_console_get_tab_rect(const ui_console_t *ui, ui_module_id_t mod, int32_t *x, int32_t *y, int32_t *w, int32_t *h)
+{
+	if (!ui || mod < 0 || mod >= UI_MOD_COUNT) return false;
+	for (int s = 0; s < 2; s++) {
+		lv_obj_t *bar = (s == 0) ? ui->tabs_left : ui->tabs_right;
+		if (!bar) continue;
+		uint32_t nc = lv_obj_get_child_count(bar);
+		for (uint32_t i = 0; i < nc; i++) {
+			lv_obj_t *ch = lv_obj_get_child(bar, i);
+			if ((intptr_t)lv_obj_get_user_data(ch) == (intptr_t)mod) {
+				return get_obj_rect(ui, ch, x, y, w, h);
+			}
+		}
+	}
+	return false;
 }

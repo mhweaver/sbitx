@@ -143,19 +143,25 @@
       document.getElementById('btn-day').onclick = () => Module._wasm_set_style(1);
       document.getElementById('btn-night').onclick = () => Module._wasm_set_style(2);
       btnTab5.onclick = () => Module._wasm_set_hidpi(Module._wasm_get_hidpi() ? 0 : 1);
+      let activePtrId = null;
+      canvas.addEventListener('contextmenu', (e) => e.preventDefault());
       canvas.addEventListener('pointerdown', (e) => {
-        canvas.setPointerCapture(e.pointerId);
+        activePtrId = e.pointerId;
+        try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
         const [x, y] = mapPt(e);
         Module._wasm_pointer_event(x, y, 1);
       });
       canvas.addEventListener('pointermove', (e) => {
         const [x, y] = mapPt(e);
-        Module._wasm_pointer_event(x, y, e.buttons ? 1 : 0);
+        Module._wasm_pointer_event(x, y, (activePtrId === e.pointerId || e.buttons) ? 1 : 0);
       });
-      canvas.addEventListener('pointerup', (e) => {
+      const endPtr = (e) => {
+        if (activePtrId === null || activePtrId === e.pointerId) activePtrId = null;
         const [x, y] = mapPt(e);
         Module._wasm_pointer_event(x, y, 0);
-      });
+      };
+      canvas.addEventListener('pointerup', endPtr);
+      canvas.addEventListener('pointercancel', endPtr);
       canvas.addEventListener('wheel', (e) => {
         e.preventDefault();
         const [x, y] = mapPt(e);
@@ -172,6 +178,10 @@
         getHidpi: () => Module._wasm_get_hidpi(),
         getWidth: () => Module._wasm_get_width(),
         getHeight: () => Module._wasm_get_height(),
+        isDragging: () => Module._wasm_is_dragging(),
+        getDragGhostX: () => Module._wasm_get_drag_ghost_x(),
+        getDragGhostY: () => Module._wasm_get_drag_ghost_y(),
+        getDeckTileId: (d, s) => Module.UTF8ToString(Module._wasm_get_deck_tile_id(d, s)),
       };
     }
   };

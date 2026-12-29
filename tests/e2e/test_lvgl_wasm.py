@@ -108,6 +108,34 @@ def run_case(browser, url: str, name: str, vw: int, vh: int):
     page.mouse.click(box["x"] + box["width"] * 0.25, box["y"] + box["height"] * 0.5)
     page.wait_for_function("(f) => window.__lvglWasm.getFrames() > f", arg=f0, timeout=8000)
 
+    # Test real long-press drag-and-drop on MAIN deck tile 0 (BAND) -> tile 2 (STEP)
+    if vw >= 1280:
+        tile0_before = page.evaluate("() => window.__lvglWasm.getDeckTileId(0, 0)")
+        assert tile0_before == "BAND", f"[{name}] unexpected tile 0 before drag: {tile0_before}"
+        x0 = box["x"] + box["width"] * (777.0 / 1280.0)
+        y0 = box["y"] + box["height"] * (141.0 / 720.0)
+        x2 = box["x"] + box["width"] * (991.0 / 1280.0)
+        y2 = y0
+
+        page.mouse.move(x0, y0)
+        page.mouse.down()
+        time.sleep(0.85)
+        assert page.evaluate("() => window.__lvglWasm.isDragging()") == 1, f"[{name}] long-press did not start drag"
+        gx0 = page.evaluate("() => window.__lvglWasm.getDragGhostX()")
+
+        page.mouse.move(x2, y2, steps=12)
+        time.sleep(0.15)
+        gx1 = page.evaluate("() => window.__lvglWasm.getDragGhostX()")
+        assert gx1 > gx0 + 80, f"[{name}] drag ghost did not follow pointer: {gx0} -> {gx1}"
+        tile2_live = page.evaluate("() => window.__lvglWasm.getDeckTileId(0, 2)")
+        assert tile2_live == tile0_before, f"[{name}] live reflow did not move {tile0_before} to slot 2 (got {tile2_live})"
+
+        page.mouse.up()
+        time.sleep(0.15)
+        assert page.evaluate("() => window.__lvglWasm.isDragging()") == 0, f"[{name}] drag did not finish on mouseup"
+        tile2_after = page.evaluate("() => window.__lvglWasm.getDeckTileId(0, 2)")
+        assert tile2_after == tile0_before, f"[{name}] committed reorder lost {tile0_before} at slot 2 (got {tile2_after})"
+
     assert not errors, f"[{name}] errors: {errors}"
     ctx.close()
     print(f"  [PASS] {name} (icom_lum={uniq_icom['avg']:.1f}, day_lum={avg_day:.1f})")

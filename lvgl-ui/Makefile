@@ -109,7 +109,7 @@ $(WASM_DIR)/lvgl_obj/%.o: $(LVGL_DIR)/%.c lv_conf.h
 $(WASM_DIR)/liblvgl_wasm.a: $(LVGL_WASM_OBJS)
 	emar rcs $@ $^
 
-WASM_EXPORTS := '["_main","_malloc","_free","_wasm_ws_on_open","_wasm_ws_on_close","_wasm_ws_on_text","_wasm_ws_on_bin","_wasm_pointer_event","_wasm_wheel_event","_wasm_get_rig_id","_wasm_get_style","_wasm_get_freq_hz","_wasm_get_frame_count","_wasm_switch_rig","_wasm_set_style","_wasm_set_hidpi","_wasm_get_hidpi","_wasm_get_width","_wasm_get_height","_wasm_connect_ws"]'
+WASM_EXPORTS := '["_main","_malloc","_free","_wasm_ws_on_open","_wasm_ws_on_close","_wasm_ws_on_text","_wasm_ws_on_bin","_wasm_pointer_event","_wasm_wheel_event","_wasm_get_rig_id","_wasm_get_style","_wasm_get_freq_hz","_wasm_get_frame_count","_wasm_switch_rig","_wasm_set_style","_wasm_set_hidpi","_wasm_get_hidpi","_wasm_get_width","_wasm_get_height","_wasm_is_dragging","_wasm_get_drag_ghost_x","_wasm_get_drag_ghost_y","_wasm_get_deck_tile_id","_wasm_connect_ws"]'
 
 wasm: $(WASM_DIR)/index.html
 

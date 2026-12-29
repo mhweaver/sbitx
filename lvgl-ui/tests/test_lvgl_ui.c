@@ -436,6 +436,184 @@ static void test_backend_digi_log_swr(void)
 	printf("  [PASS] sim_backend digi_send / log CRUD / swr_sweep / set_station\n");
 }
 
+static int32_t g_test_ptr_x = 0;
+static int32_t g_test_ptr_y = 0;
+static bool g_test_ptr_down = false;
+
+static void test_ptr_read(lv_indev_t *indev, lv_indev_data_t *data)
+{
+	(void)indev;
+	data->point.x = g_test_ptr_x;
+	data->point.y = g_test_ptr_y;
+	data->state = g_test_ptr_down ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
+}
+
+static void pump_ui(ui_console_t *ui, int steps, uint32_t dt_ms)
+{
+	for (int i = 0; i < steps; i++) {
+		g_tick += dt_ms;
+		lv_timer_handler();
+		ui_console_tick(ui, g_tick);
+	}
+}
+
+static void ptr_move_smooth(ui_console_t *ui, int32_t x0, int32_t y0, int32_t x1, int32_t y1, int steps)
+{
+	for (int i = 1; i <= steps; i++) {
+		g_test_ptr_x = x0 + (x1 - x0) * i / steps;
+		g_test_ptr_y = y0 + (y1 - y0) * i / steps;
+		pump_ui(ui, 1, 35);
+	}
+}
+
+static void test_pointer_drag_and_drop(bool hidpi, const char *label)
+{
+	int32_t w = UI_TAB5_WIDTH;
+	int32_t h = UI_TAB5_HEIGHT;
+	uint32_t *draw_buf = (uint32_t *)calloc((size_t)(w * 80), sizeof(uint32_t));
+	lv_init();
+	lv_tick_set_cb(tick_cb);
+	lv_display_t *disp = lv_display_create(w, h);
+	lv_display_set_color_format(disp, LV_COLOR_FORMAT_XRGB8888);
+	lv_display_set_buffers(disp, draw_buf, NULL, (uint32_t)(w * 80 * 4), LV_DISPLAY_RENDER_MODE_PARTIAL);
+	lv_display_set_flush_cb(disp, null_flush);
+
+	g_test_ptr_x = 0; g_test_ptr_y = 0; g_test_ptr_down = false;
+	lv_indev_t *indev = lv_indev_create();
+	lv_indev_set_type(indev, LV_INDEV_TYPE_POINTER);
+	lv_indev_set_read_cb(indev, test_ptr_read);
+
+	rig_backend_t *sbx = sim_backend_create(RIG_PROFILE_SBITX);
+	ui_console_t *ui = ui_console_create(lv_screen_active(), sbx, w, h, hidpi, UI_STYLE_ICOM_TFT);
+	pump_ui(ui, 4, 35);
+
+	/* 1. Deck tile reorder (BAND slot 0 -> slot 2) with live reflow */
+	int32_t x0, y0, w0, h0, x2, y2, w2, h2, gx0, gy0, gx1, gy1;
+	char id0[32] = {0}, id_mid[32] = {0}, id_after[32] = {0};
+	assert(ui_console_get_deck_tile_id(ui, 0, 0, id0, sizeof(id0)));
+	assert(strcmp(id0, "BAND") == 0);
+	assert(ui_console_get_deck_tile_rect(ui, 0, 0, &x0, &y0, &w0, &h0));
+	assert(ui_console_get_deck_tile_rect(ui, 0, 2, &x2, &y2, &w2, &h2));
+
+	int32_t sx = x0 + w0 / 2, sy = y0 + h0 / 2;
+	int32_t tx = x2 + w2 / 2, ty = y2 + h2 / 2;
+	g_test_ptr_x = sx; g_test_ptr_y = sy; g_test_ptr_down = true;
+	pump_ui(ui, 26, 35); /* ~910 ms > 700 ms long press */
+	assert(ui_console_is_dragging(ui));
+	assert(ui_console_get_drag_ghost_rect(ui, &gx0, &gy0, NULL, NULL));
+
+	ptr_move_smooth(ui, sx, sy, tx, ty, 8);
+	assert(ui_console_get_drag_ghost_rect(ui, &gx1, &gy1, NULL, NULL));
+	assert(gx1 > gx0 + 80); /* Ghost tracked pointer rightward */
+	assert(ui_console_get_deck_tile_id(ui, 0, 2, id_mid, sizeof(id_mid)));
+	assert(strcmp(id_mid, "BAND") == 0); /* Live sibling reflow before release! */
+
+	g_test_ptr_down = false;
+	pump_ui(ui, 3, 35);
+	assert(!ui_console_is_dragging(ui));
+	assert(ui_console_get_deck_tile_id(ui, 0, 2, id_after, sizeof(id_after)));
+	assert(strcmp(id_after, "BAND") == 0);
+
+	/* 2. Deck tile dragged to top bar (AGC -> top bar) */
+	int agc_slot = -1;
+	for (int s = 0; s < 16; s++) {
+		char tid[32] = {0};
+		if (!ui_console_get_deck_tile_id(ui, 0, s, tid, sizeof(tid))) break;
+		if (strcmp(tid, "AGC") == 0) { agc_slot = s; break; }
+	}
+	assert(agc_slot >= 0);
+	int top_before = ui_console_top_bar_count(ui);
+	assert(ui_console_get_deck_tile_rect(ui, 0, agc_slot, &x0, &y0, &w0, &h0));
+	int32_t top_x, top_y, top_w, top_h;
+	assert(ui_console_get_top_bar_item_rect(ui, 2, &top_x, &top_y, &top_w, &top_h));
+
+	sx = x0 + w0 / 2; sy = y0 + h0 / 2;
+	tx = top_x + top_w / 2; ty = 24;
+	g_test_ptr_x = sx; g_test_ptr_y = sy; g_test_ptr_down = true;
+	pump_ui(ui, 26, 35);
+	assert(ui_console_is_dragging(ui));
+	ptr_move_smooth(ui, sx, sy, tx, ty, 10);
+	assert(ui_console_get_drag_ghost_rect(ui, &gx1, &gy1, NULL, NULL));
+	assert(gy1 < 80);
+	g_test_ptr_down = false;
+	pump_ui(ui, 3, 35);
+	assert(!ui_console_is_dragging(ui));
+	assert(ui_console_top_bar_count(ui) == top_before + 1);
+
+	/* 3. Top bar reorder (find AGC, drag left 2 slots) and then drag down to trash */
+	int agc_top_slot = -1;
+	int top_items_n = ui_console_top_bar_count(ui) - 2;
+	for (int s = 0; s < top_items_n; s++) {
+		char tid[32] = {0};
+		if (ui_console_get_top_bar_id(ui, s, tid, sizeof(tid)) && strcmp(tid, "AGC") == 0) {
+			agc_top_slot = s; break;
+		}
+	}
+	assert(agc_top_slot >= 2);
+	int dst_slot = agc_top_slot - 2;
+	assert(ui_console_get_top_bar_item_rect(ui, agc_top_slot, &x0, &y0, &w0, &h0));
+	assert(ui_console_get_top_bar_item_rect(ui, dst_slot, &x2, &y2, &w2, &h2));
+
+	sx = x0 + w0 / 2; sy = y0 + h0 / 2;
+	tx = x2 + 8; ty = y2 + h2 / 2;
+	g_test_ptr_x = sx; g_test_ptr_y = sy; g_test_ptr_down = true;
+	pump_ui(ui, 26, 35);
+	assert(ui_console_is_dragging(ui));
+	assert(ui_console_get_drag_ghost_rect(ui, &gx0, &gy0, NULL, NULL));
+	ptr_move_smooth(ui, sx, sy, tx, ty, 8);
+	assert(ui_console_get_drag_ghost_rect(ui, &gx1, &gy1, NULL, NULL));
+	assert(gx1 < gx0 - 40);
+	g_test_ptr_down = false;
+	pump_ui(ui, 3, 35);
+	assert(!ui_console_is_dragging(ui));
+
+	int agc_new_slot = -1;
+	for (int s = 0; s < top_items_n; s++) {
+		char tid[32] = {0};
+		if (ui_console_get_top_bar_id(ui, s, tid, sizeof(tid)) && strcmp(tid, "AGC") == 0) {
+			agc_new_slot = s; break;
+		}
+	}
+	assert(agc_new_slot >= 0 && agc_new_slot < agc_top_slot);
+
+	/* Now drag AGC down into trash area (y = 140) */
+	assert(ui_console_get_top_bar_item_rect(ui, agc_new_slot, &x0, &y0, &w0, &h0));
+	sx = x0 + w0 / 2; sy = y0 + h0 / 2;
+	g_test_ptr_x = sx; g_test_ptr_y = sy; g_test_ptr_down = true;
+	pump_ui(ui, 26, 35);
+	assert(ui_console_is_dragging(ui));
+	ptr_move_smooth(ui, sx, sy, w / 2, 140, 8);
+	g_test_ptr_down = false;
+	pump_ui(ui, 3, 35);
+	assert(!ui_console_is_dragging(ui));
+	assert(ui_console_top_bar_count(ui) == top_before);
+
+	/* 4. Cross-dock tab drag: LOG (left dock) -> right dock tab bar */
+	assert(ui_console_get_module_side(ui, UI_MOD_LOG) == 0);
+	assert(ui_console_get_tab_rect(ui, UI_MOD_LOG, &x0, &y0, &w0, &h0));
+	assert(ui_console_get_tab_rect(ui, UI_MOD_MAIN, &x2, &y2, &w2, &h2));
+
+	sx = x0 + w0 / 2; sy = y0 + h0 / 2;
+	tx = x2 + w2 / 2; ty = y2 + h2 / 2;
+	g_test_ptr_x = sx; g_test_ptr_y = sy; g_test_ptr_down = true;
+	pump_ui(ui, 26, 35);
+	assert(ui_console_is_dragging(ui));
+	assert(ui_console_get_drag_ghost_rect(ui, &gx0, &gy0, NULL, NULL));
+	ptr_move_smooth(ui, sx, sy, tx, ty, 10);
+	assert(ui_console_get_drag_ghost_rect(ui, &gx1, &gy1, NULL, NULL));
+	assert(gx1 > gx0 + 200);
+	g_test_ptr_down = false;
+	pump_ui(ui, 3, 35);
+	assert(!ui_console_is_dragging(ui));
+	assert(ui_console_get_module_side(ui, UI_MOD_LOG) == 1);
+
+	ui_console_destroy(ui);
+	sbx->ops->destroy(sbx);
+	lv_deinit();
+	free(draw_buf);
+	printf("  [PASS] pointer_drag_and_drop_%s (deck/top/trash/tab)\n", label);
+}
+
 int main(void)
 {
 	check_profile(800, 480, false, "pi_gen1");
@@ -444,6 +622,8 @@ int main(void)
 	test_panadapter_profile_bounds(RIG_PROFILE_QMX, -36000.0, 12000.0, "qmx");
 	test_panadapter_profile_bounds(RIG_PROFILE_SBITX, -48000.0, 48000.0, "sbitx");
 	test_backend_digi_log_swr();
-	printf("LVGL UI suite: 3/3 display profiles + 2/2 panadapter bounds + DIGI/LOG/SWR/STATION/WIFI/OSK passed\n");
+	test_pointer_drag_and_drop(false, "desktop");
+	test_pointer_drag_and_drop(true, "tab5_hidpi");
+	printf("LVGL UI suite: 3/3 display profiles + 2/2 panadapter bounds + DIGI/LOG/SWR/STATION/WIFI/OSK + 2/2 DnD passed\n");
 	return 0;
 }

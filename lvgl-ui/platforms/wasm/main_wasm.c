@@ -165,6 +165,17 @@ EMSCRIPTEN_KEEPALIVE int wasm_get_hidpi(void) { return ui_console_get_hidpi(g_ui
 EMSCRIPTEN_KEEPALIVE int wasm_get_width(void) { return ui_console_get_width(g_ui); }
 EMSCRIPTEN_KEEPALIVE int wasm_get_height(void) { return ui_console_get_height(g_ui); }
 
+EMSCRIPTEN_KEEPALIVE int wasm_is_dragging(void) { return ui_console_is_dragging(g_ui) ? 1 : 0; }
+EMSCRIPTEN_KEEPALIVE int wasm_get_drag_ghost_x(void) { int32_t x = -1; return ui_console_get_drag_ghost_rect(g_ui, &x, NULL, NULL, NULL) ? x : -1; }
+EMSCRIPTEN_KEEPALIVE int wasm_get_drag_ghost_y(void) { int32_t y = -1; return ui_console_get_drag_ghost_rect(g_ui, NULL, &y, NULL, NULL) ? y : -1; }
+EMSCRIPTEN_KEEPALIVE const char *wasm_get_deck_tile_id(int deck_idx, int slot_idx)
+{
+	static char buf[32];
+	buf[0] = '\0';
+	ui_console_get_deck_tile_id(g_ui, deck_idx, slot_idx, buf, sizeof(buf));
+	return buf;
+}
+
 EMSCRIPTEN_KEEPALIVE const char *wasm_get_rig_id(void) { return ui_console_get_rig_id(g_ui); }
 EMSCRIPTEN_KEEPALIVE int wasm_get_style(void) { return (int)ui_console_get_style(g_ui); }
 EMSCRIPTEN_KEEPALIVE uint32_t wasm_get_freq_hz(void) { return (uint32_t)ui_console_get_freq_hz(g_ui); }
