@@ -20,7 +20,6 @@ typedef enum {
 typedef enum {
 	UI_DECK_MAIN   = (1u << 0),
 	UI_DECK_DSPCW  = (1u << 1),
-	UI_DECK_ALL    = (1u << 2),
 } ui_deck_mask_t;
 
 typedef struct {

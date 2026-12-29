@@ -138,7 +138,7 @@ static void check_profile(int32_t w, int32_t h, bool hidpi, const char *label)
 	qmx->ops->get_caps(qmx, &qcaps);
 	sbx->ops->get_caps(sbx, &scaps);
 	const ui_tile_def_t *arr[40];
-	int qn = ui_tiles_for_deck(UI_DECK_ALL, &qcaps, arr, 40);
+	int qn = ui_tiles_for_deck(UI_DECK_MAIN | UI_DECK_DSPCW, &qcaps, arr, 40);
 	bool q_has_rf = false, q_has_if = false;
 	for (int i = 0; i < qn; i++) {
 		if (!strcmp(arr[i]->id, "RF_GAIN")) q_has_rf = true;
@@ -149,7 +149,7 @@ static void check_profile(int32_t w, int32_t h, bool hidpi, const char *label)
 	/* Switch to sBitx -> shows IF/DRIVE/MIC and hides RF_GAIN/QSK/IQ_MODE */
 	ui_console_set_backend(ui, sbx);
 	ui_console_tick(ui, g_tick + 60);
-	int sn = ui_tiles_for_deck(UI_DECK_ALL, &scaps, arr, 40);
+	int sn = ui_tiles_for_deck(UI_DECK_MAIN | UI_DECK_DSPCW, &scaps, arr, 40);
 	bool s_has_rf = false, s_has_if = false;
 	for (int i = 0; i < sn; i++) {
 		if (!strcmp(arr[i]->id, "RF_GAIN")) s_has_rf = true;
@@ -182,7 +182,6 @@ static void check_profile(int32_t w, int32_t h, bool hidpi, const char *label)
 	assert(ui_console_get_module_side(ui, UI_MOD_LOG) == 0);
 	assert(ui_console_get_module_side(ui, UI_MOD_MAIN) == 1);
 	assert(ui_console_get_module_side(ui, UI_MOD_DSPCW) == 1);
-	assert(ui_console_get_module_side(ui, UI_MOD_ALL) == 1);
 	assert(ui_console_get_module_side(ui, UI_MOD_DIGI) == 1);
 	assert(ui_console_get_module_side(ui, UI_MOD_CMD) == 1);
 	assert(ui_console_get_module_side(ui, UI_MOD_SET) == 1);

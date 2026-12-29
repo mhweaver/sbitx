@@ -14,7 +14,6 @@ typedef enum {
 	UI_MOD_DIGI,
 	UI_MOD_MAIN,
 	UI_MOD_DSPCW,
-	UI_MOD_ALL,
 	UI_MOD_LOG,
 	UI_MOD_CMD,
 	UI_MOD_SET,

@@ -18,12 +18,12 @@
 #define UI_MAX_OSK_BINDS  24
 
 static const char *const g_mod_names[UI_MOD_COUNT] = {
-	"PAN", "DIGI", "MAIN", "DSP/CW", "ALL", "LOG", "CMD", "SET", "EXT"
+	"PAN", "DIGI", "MAIN", "DSP/CW", "LOG", "CMD", "SET", "EXT"
 };
 
 static const ui_module_id_t g_default_mod_order[UI_MOD_COUNT] = {
 	UI_MOD_PAN, UI_MOD_LOG,
-	UI_MOD_MAIN, UI_MOD_DSPCW, UI_MOD_ALL, UI_MOD_DIGI, UI_MOD_CMD, UI_MOD_SET, UI_MOD_EXT
+	UI_MOD_MAIN, UI_MOD_DSPCW, UI_MOD_DIGI, UI_MOD_CMD, UI_MOD_SET, UI_MOD_EXT
 };
 
 static const char *const g_default_top_items[] = {
@@ -105,8 +105,8 @@ struct ui_console {
 	int top_item_count;
 
 	/* User-reorderable deck tile lists */
-	char deck_order[3][UI_MAX_DECK_TILES][UI_ID_SZ];
-	int deck_order_count[3];
+	char deck_order[2][UI_MAX_DECK_TILES][UI_ID_SZ];
+	int deck_order_count[2];
 
 	/* Deferred rebuild flags */
 	bool dirty_layout;
@@ -196,9 +196,9 @@ struct ui_console {
 	lv_obj_t *digi_sel_lbl;
 	lv_obj_t *digi_ta;
 
-	lv_obj_t *deck_wrap[3];
-	lv_obj_t *deck_picker_bar[3];
-	lv_obj_t *deck_grid[3];
+	lv_obj_t *deck_wrap[2];
+	lv_obj_t *deck_picker_bar[2];
+	lv_obj_t *deck_grid[2];
 
 	lv_obj_t *log_wrap;
 	lv_obj_t *log_list;
@@ -512,8 +512,8 @@ static void init_default_deck_orders(ui_console_t *ui)
 {
 	int total = 0;
 	const ui_tile_def_t *all = ui_tiles_all(&total);
-	for (int d = 0; d < 3; d++) {
-		uint8_t bit = (d == 0) ? UI_DECK_MAIN : ((d == 1) ? UI_DECK_DSPCW : UI_DECK_ALL);
+	for (int d = 0; d < 2; d++) {
+		uint8_t bit = (d == 0) ? UI_DECK_MAIN : UI_DECK_DSPCW;
 		int cnt = 0;
 		for (int i = 0; i < total && cnt < UI_MAX_DECK_TILES; i++) {
 			if (all[i].deck_mask & bit) {
@@ -968,7 +968,7 @@ static void update_drag_visual(ui_console_t *ui, int32_t x, int32_t y)
 			lv_label_set_text(ui->drag_ghost_lbl, ui->drag_label);
 			/* Dynamically reorder sibling deck tiles as finger moves */
 			int d = ui->drag_deck_idx;
-			if (d >= 0 && d < 3 && ui->deck_grid[d] && ui->drag_src_obj && lv_obj_is_valid(ui->drag_src_obj)) {
+			if (d >= 0 && d < 2 && ui->deck_grid[d] && ui->drag_src_obj && lv_obj_is_valid(ui->drag_src_obj)) {
 				uint32_t cnt = lv_obj_get_child_count(ui->deck_grid[d]);
 				bool matched = false;
 				for (uint32_t i = 0; i < cnt; i++) {
@@ -1077,7 +1077,7 @@ static void finish_drag(ui_console_t *ui, int32_t x, int32_t y)
 		} else {
 			/* Commit WYSIWYG order from live deck_grid children */
 			int d = ui->drag_deck_idx;
-			if (d >= 0 && d < 3 && ui->deck_grid[d]) {
+			if (d >= 0 && d < 2 && ui->deck_grid[d]) {
 				char vis_ids[UI_MAX_DECK_TILES][UI_ID_SZ];
 				int vn = 0;
 				uint32_t cnt = lv_obj_get_child_count(ui->deck_grid[d]);
@@ -1332,7 +1332,7 @@ static void on_tile_click(lv_event_t *e)
 	lv_obj_t *btn = (lv_obj_t *)lv_event_get_target(e);
 	const ui_tile_def_t *t = (const ui_tile_def_t *)lv_obj_get_user_data(btn);
 	activate_tile(ui, t);
-	for (int d = 0; d < 3; d++) populate_deck(ui, d);
+	for (int d = 0; d < 2; d++) populate_deck(ui, d);
 }
 
 static void on_tile_long_press(lv_event_t *e)
@@ -1343,7 +1343,7 @@ static void on_tile_long_press(lv_event_t *e)
 	if (!t) return;
 	lv_obj_t *grid = lv_obj_get_parent(btn);
 	int d_idx = 0;
-	for (int d = 0; d < 3; d++) if (ui->deck_grid[d] == grid) d_idx = d;
+	for (int d = 0; d < 2; d++) if (ui->deck_grid[d] == grid) d_idx = d;
 	start_drag(ui, UI_DRAG_DECK_TILE, btn, t->label, d_idx, -1, t->id, UI_MOD_COUNT);
 }
 
@@ -1356,7 +1356,7 @@ static void on_picker_opt(lv_event_t *e)
 		ui_tile_set_option(ui->picker_tile, ui->backend, opt);
 		ui->picker_tile = NULL;
 		ui->backend->ops->get_state(ui->backend, &ui->state);
-		for (int d = 0; d < 3; d++) populate_deck(ui, d);
+		for (int d = 0; d < 2; d++) populate_deck(ui, d);
 		refresh_dynamic_labels(ui);
 	}
 }
@@ -1906,8 +1906,8 @@ static void build_modules(ui_console_t *ui)
 	lv_obj_set_flex_flow(ui->digi_list, LV_FLEX_FLOW_COLUMN);
 	lv_obj_set_scroll_dir(ui->digi_list, LV_DIR_VER);
 
-	/* Softkey decks: MAIN (0), DSP/CW (1), ALL (2) */
-	for (int d = 0; d < 3; d++) {
+	/* Softkey decks: MAIN (0), DSP/CW (1) */
+	for (int d = 0; d < 2; d++) {
 		ui->deck_wrap[d] = lv_obj_create(ui->screen);
 		style_clean_box(ui->deck_wrap[d], p->bg_panel, p->border_bezel, 0, 3);
 		lv_obj_set_flex_flow(ui->deck_wrap[d], LV_FLEX_FLOW_COLUMN);
@@ -2053,7 +2053,6 @@ static lv_obj_t *mod_widget(ui_console_t *ui, ui_module_id_t mod)
 	case UI_MOD_DIGI:  return ui->digi_wrap;
 	case UI_MOD_MAIN:  return ui->deck_wrap[0];
 	case UI_MOD_DSPCW: return ui->deck_wrap[1];
-	case UI_MOD_ALL:   return ui->deck_wrap[2];
 	case UI_MOD_LOG:   return ui->log_wrap;
 	case UI_MOD_CMD:   return ui->cmd_wrap;
 	case UI_MOD_SET:   return ui->set_wrap;
@@ -2064,11 +2063,11 @@ static lv_obj_t *mod_widget(ui_console_t *ui, ui_module_id_t mod)
 
 static void populate_deck(ui_console_t *ui, int deck_idx)
 {
-	if (!ui || deck_idx < 0 || deck_idx >= 3 || !ui->deck_grid[deck_idx]) return;
+	if (!ui || deck_idx < 0 || deck_idx >= 2 || !ui->deck_grid[deck_idx]) return;
 	lv_obj_clean(ui->deck_grid[deck_idx]);
 	lv_obj_clean(ui->deck_picker_bar[deck_idx]);
 
-	uint8_t bit = (deck_idx == 0) ? UI_DECK_MAIN : ((deck_idx == 1) ? UI_DECK_DSPCW : UI_DECK_ALL);
+	uint8_t bit = (deck_idx == 0) ? UI_DECK_MAIN : UI_DECK_DSPCW;
 	const ui_tile_def_t *tiles[UI_MAX_DECK_TILES];
 	int n = 0;
 	for (int i = 0; i < ui->deck_order_count[deck_idx] && n < UI_MAX_DECK_TILES; i++) {
@@ -2484,7 +2483,7 @@ static void rebuild_layout(ui_console_t *ui)
 			}
 		}
 
-		for (int d = 0; d < 3; d++) populate_deck(ui, d);
+		for (int d = 0; d < 2; d++) populate_deck(ui, d);
 		refresh_logs(ui);
 		refresh_digis(ui);
 		refresh_dynamic_labels(ui);
@@ -2541,7 +2540,7 @@ static void rebuild_layout(ui_console_t *ui)
 		lv_obj_add_flag(ui->dock_right, LV_OBJ_FLAG_HIDDEN);
 	}
 
-	for (int d = 0; d < 3; d++) populate_deck(ui, d);
+	for (int d = 0; d < 2; d++) populate_deck(ui, d);
 	refresh_logs(ui);
 	refresh_digis(ui);
 	refresh_dynamic_labels(ui);
@@ -3225,7 +3224,7 @@ int ui_console_top_bar_count(const ui_console_t *ui) { return ui ? (2 + ui->top_
 
 bool ui_console_deck_reorder(ui_console_t *ui, int deck_idx, const char *tile_id, int to_idx)
 {
-	if (!ui || deck_idx < 0 || deck_idx >= 3 || !tile_id || !tile_id[0]) return false;
+	if (!ui || deck_idx < 0 || deck_idx >= 2 || !tile_id || !tile_id[0]) return false;
 	int cnt = ui->deck_order_count[deck_idx], from_idx = -1;
 	for (int i = 0; i < cnt; i++) if (!strcmp(ui->deck_order[deck_idx][i], tile_id)) { from_idx = i; break; }
 	if (from_idx < 0) return false;
@@ -3363,7 +3362,7 @@ void ui_console_tick(ui_console_t *ui, uint64_t now_ms)
 		if (ui->dirty_set) { ui->dirty_set = false; rebuild_set_tab(ui); }
 		if (ui->dirty_decks) {
 			ui->dirty_decks = false;
-			for (int d = 0; d < 3; d++) populate_deck(ui, d);
+			for (int d = 0; d < 2; d++) populate_deck(ui, d);
 		}
 		if (ui->dirty_logs) { ui->dirty_logs = false; refresh_logs(ui); }
 		if (ui->dirty_digis) { ui->dirty_digis = false; refresh_digis(ui); }
@@ -3386,7 +3385,7 @@ void ui_console_tick(ui_console_t *ui, uint64_t now_ms)
 		ui->last_state_ver = ui->state.state_version;
 		refresh_dynamic_labels(ui);
 		refresh_focus_overlay(ui);
-		for (int d = 0; d < 3; d++) {
+		for (int d = 0; d < 2; d++) {
 			if (is_module_visible(ui, (ui_module_id_t)(UI_MOD_MAIN + d))) populate_deck(ui, d);
 		}
 		if (is_module_visible(ui, UI_MOD_LOG)) refresh_logs(ui);
@@ -3502,7 +3501,7 @@ bool ui_console_get_drag_ghost_rect(const ui_console_t *ui, int32_t *x, int32_t 
 
 bool ui_console_get_deck_tile_rect(const ui_console_t *ui, int deck_idx, int slot_idx, int32_t *x, int32_t *y, int32_t *w, int32_t *h)
 {
-	if (!ui || deck_idx < 0 || deck_idx >= 3 || slot_idx < 0 || !ui->deck_grid[deck_idx]) return false;
+	if (!ui || deck_idx < 0 || deck_idx >= 2 || slot_idx < 0 || !ui->deck_grid[deck_idx]) return false;
 	uint32_t cnt = lv_obj_get_child_count(ui->deck_grid[deck_idx]);
 	if ((uint32_t)slot_idx >= cnt) return false;
 	return get_obj_rect(ui, lv_obj_get_child(ui->deck_grid[deck_idx], (uint32_t)slot_idx), x, y, w, h);
@@ -3510,7 +3509,7 @@ bool ui_console_get_deck_tile_rect(const ui_console_t *ui, int deck_idx, int slo
 
 bool ui_console_get_deck_tile_id(const ui_console_t *ui, int deck_idx, int slot_idx, char *out, size_t out_sz)
 {
-	if (!ui || !out || out_sz == 0 || deck_idx < 0 || deck_idx >= 3 || slot_idx < 0 || !ui->deck_grid[deck_idx]) return false;
+	if (!ui || !out || out_sz == 0 || deck_idx < 0 || deck_idx >= 2 || slot_idx < 0 || !ui->deck_grid[deck_idx]) return false;
 	out[0] = '\0';
 	uint32_t cnt = lv_obj_get_child_count(ui->deck_grid[deck_idx]);
 	if ((uint32_t)slot_idx >= cnt) return false;
