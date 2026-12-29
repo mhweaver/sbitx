@@ -439,12 +439,15 @@ static int sim_set_rx_eq(rig_backend_t *b, bool on) { sim_ctx_t *s = (sim_ctx_t 
 static int sim_set_cw_decode(rig_backend_t *b, bool on) { sim_ctx_t *s = (sim_ctx_t *)b->ctx; s->state.cw_decode = on; s->state.state_version++; return 0; }
 static int sim_set_rec(rig_backend_t *b, bool on) { sim_ctx_t *s = (sim_ctx_t *)b->ctx; s->state.rec = on; s->state.state_version++; return 0; }
 
-static int sim_set_station(rig_backend_t *b, const char *call, const char *grid, const char *pota)
+static int sim_set_station(rig_backend_t *b, const char *call, const char *grid,
+                           const char *pota, const char *sota, const char *iota)
 {
 	sim_ctx_t *s = (sim_ctx_t *)b->ctx;
 	if (call) snprintf(s->state.mycall, sizeof(s->state.mycall), "%s", call);
 	if (grid) snprintf(s->state.mygrid, sizeof(s->state.mygrid), "%s", grid);
 	if (pota) snprintf(s->state.pota_ref, sizeof(s->state.pota_ref), "%s", pota);
+	if (sota) snprintf(s->state.sota_ref, sizeof(s->state.sota_ref), "%s", sota);
+	if (iota) snprintf(s->state.iota_ref, sizeof(s->state.iota_ref), "%s", iota);
 	s->state.state_version++;
 	return 0;
 }

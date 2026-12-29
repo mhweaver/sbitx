@@ -35,6 +35,30 @@ typedef struct {
 	int active_deck_tile_count;
 } ui_layout_stats_t;
 
+/* Pluggable Wi-Fi driver API (wired to ESP32-C6 on Tab5; simulated fallback elsewhere) */
+#define UI_WIFI_MAX_APS 16
+
+typedef struct {
+	char ssid[36];
+	int32_t rssi_dbm;
+	bool secured;
+} ui_wifi_ap_t;
+
+typedef struct {
+	bool connected;
+	char ssid[36];
+	char ip[24];
+	int32_t rssi_dbm;
+	char message[64];
+} ui_wifi_status_t;
+
+typedef struct {
+	int  (*scan)(void *ctx, ui_wifi_ap_t *out, int max_aps);
+	int  (*connect)(void *ctx, const char *ssid, const char *password);
+	void (*disconnect)(void *ctx);
+	void (*get_status)(void *ctx, ui_wifi_status_t *out);
+} ui_wifi_ops_t;
+
 #define UI_TAB5_WIDTH  1280
 #define UI_TAB5_HEIGHT 720
 
@@ -49,6 +73,12 @@ ui_console_t *ui_console_create(lv_obj_t *screen, rig_backend_t *backend,
 void ui_console_destroy(ui_console_t *ui);
 void ui_console_set_profile_cb(ui_console_t *ui, ui_profile_switch_cb_t cb, void *user_data);
 void ui_console_set_hidpi_cb(ui_console_t *ui, ui_hidpi_cb_t cb, void *user_data);
+
+void ui_console_set_wifi_ops(ui_console_t *ui, const ui_wifi_ops_t *ops, void *ctx);
+void ui_console_get_wifi_status(const ui_console_t *ui, ui_wifi_status_t *out);
+int  ui_console_wifi_scan(ui_console_t *ui);
+bool ui_console_wifi_connect(ui_console_t *ui, const char *ssid, const char *password);
+void ui_console_wifi_disconnect(ui_console_t *ui);
 
 void ui_console_tick(ui_console_t *ui, uint64_t now_ms);
 void ui_console_set_backend(ui_console_t *ui, rig_backend_t *backend);
@@ -73,6 +103,7 @@ int  ui_console_top_bar_count(const ui_console_t *ui);
 bool ui_console_deck_reorder(ui_console_t *ui, int deck_idx, const char *tile_id, int to_idx);
 void ui_console_reset_layout(ui_console_t *ui);
 bool ui_console_is_osk_visible(const ui_console_t *ui);
+bool ui_console_verify_osk_no_overlap(ui_console_t *ui, int field_idx);
 
 void ui_console_arm_tile_by_id(ui_console_t *ui, const char *tile_id);
 void ui_console_disarm_focus(ui_console_t *ui);

@@ -92,11 +92,14 @@ static int ws_set_rx_eq(rig_backend_t *b, bool v) { return ws_set_bool(b, "rx_eq
 static int ws_set_cw_decode(rig_backend_t *b, bool v) { return ws_set_bool(b, "cw_decode", v); }
 static int ws_set_rec(rig_backend_t *b, bool v) { return ws_set_bool(b, "rec", v); }
 
-static int ws_set_station(rig_backend_t *b, const char *call, const char *grid, const char *pota)
+static int ws_set_station(rig_backend_t *b, const char *call, const char *grid,
+                          const char *pota, const char *sota, const char *iota)
 {
 	if (call) ws_set_str(b, "mycall", call);
 	if (grid) ws_set_str(b, "mygrid", grid);
 	if (pota) ws_set_str(b, "pota_ref", pota);
+	if (sota) ws_set_str(b, "sota_ref", sota);
+	if (iota) ws_set_str(b, "iota_ref", iota);
 	return 0;
 }
 

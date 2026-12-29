@@ -142,6 +142,8 @@ typedef struct {
 	char mycall[24];
 	char mygrid[12];
 	char pota_ref[24];
+	char sota_ref[24];
+	char iota_ref[24];
 	uint32_t watchdog_ms;
 	uint64_t state_version;
 } rig_state_t;
@@ -261,7 +263,8 @@ typedef struct {
 	int  (*set_rx_eq)(rig_backend_t *b, bool on);
 	int  (*set_cw_decode)(rig_backend_t *b, bool on);
 	int  (*set_rec)(rig_backend_t *b, bool on);
-	int  (*set_station)(rig_backend_t *b, const char *call, const char *grid, const char *pota);
+	int  (*set_station)(rig_backend_t *b, const char *call, const char *grid,
+	                    const char *pota, const char *sota, const char *iota);
 	int  (*set_watchdog_ms)(rig_backend_t *b, uint32_t ms);
 
 	/* MFK (ENC1) focus routing: defaults to AF, follows active UI scalar control */

@@ -35,6 +35,62 @@ static void test_hidpi_cb(void *ud, bool hidpi, int32_t w, int32_t h)
 	lv_display_set_resolution(ctx->disp, w, h);
 }
 
+typedef struct {
+	int scan_calls;
+	int connect_calls;
+	int disconnect_calls;
+	bool connected;
+	char ssid[36];
+	char last_pass[64];
+} mock_wifi_ctx_t;
+
+static int mock_wifi_scan(void *ctx, ui_wifi_ap_t *out, int max_aps)
+{
+	mock_wifi_ctx_t *m = (mock_wifi_ctx_t *)ctx;
+	m->scan_calls++;
+	if (!out || max_aps <= 0) return 0;
+	snprintf(out[0].ssid, sizeof(out[0].ssid), "MockRig-AP");
+	out[0].rssi_dbm = -42;
+	out[0].secured = true;
+	return 1;
+}
+
+static int mock_wifi_connect(void *ctx, const char *ssid, const char *password)
+{
+	mock_wifi_ctx_t *m = (mock_wifi_ctx_t *)ctx;
+	m->connect_calls++;
+	m->connected = true;
+	snprintf(m->ssid, sizeof(m->ssid), "%s", ssid ? ssid : "");
+	snprintf(m->last_pass, sizeof(m->last_pass), "%s", password ? password : "");
+	return 0;
+}
+
+static void mock_wifi_disconnect(void *ctx)
+{
+	mock_wifi_ctx_t *m = (mock_wifi_ctx_t *)ctx;
+	m->disconnect_calls++;
+	m->connected = false;
+	m->ssid[0] = '\0';
+}
+
+static void mock_wifi_get_status(void *ctx, ui_wifi_status_t *out)
+{
+	mock_wifi_ctx_t *m = (mock_wifi_ctx_t *)ctx;
+	memset(out, 0, sizeof(*out));
+	out->connected = m->connected;
+	snprintf(out->ssid, sizeof(out->ssid), "%s", m->ssid);
+	snprintf(out->ip, sizeof(out->ip), "%s", m->connected ? "192.168.50.12" : "");
+	out->rssi_dbm = m->connected ? -42 : 0;
+	snprintf(out->message, sizeof(out->message), "%s", m->connected ? "Mock Connected" : "Mock Disconnected");
+}
+
+static const ui_wifi_ops_t g_mock_wifi_ops = {
+	.scan = mock_wifi_scan,
+	.connect = mock_wifi_connect,
+	.disconnect = mock_wifi_disconnect,
+	.get_status = mock_wifi_get_status,
+};
+
 static void check_profile(int32_t w, int32_t h, bool hidpi, const char *label)
 {
 	int32_t max_w = (w > UI_TAB5_WIDTH) ? w : UI_TAB5_WIDTH;
@@ -187,6 +243,35 @@ static void check_profile(int32_t w, int32_t h, bool hidpi, const char *label)
 	assert(ui_console_get_module_side(ui, UI_MOD_LOG) == 0);
 	assert(ui_console_top_bar_count(ui) == 8);
 
+	/* Wi-Fi built-in simulated fallback */
+	ui_wifi_status_t wst;
+	assert(ui_console_wifi_scan(ui) >= 3);
+	assert(ui_console_wifi_connect(ui, "POTA-Hotspot", "secret"));
+	ui_console_get_wifi_status(ui, &wst);
+	assert(wst.connected && strcmp(wst.ssid, "POTA-Hotspot") == 0);
+	ui_console_wifi_disconnect(ui);
+	ui_console_get_wifi_status(ui, &wst);
+	assert(!wst.connected);
+
+	/* Pluggable Wi-Fi ops delegation (Tab5 ESP32-C6 hook contract) */
+	mock_wifi_ctx_t mw = {0};
+	ui_console_set_wifi_ops(ui, &g_mock_wifi_ops, &mw);
+	assert(ui_console_wifi_scan(ui) == 1 && mw.scan_calls == 1);
+	assert(ui_console_wifi_connect(ui, "MockRig-AP", "pw123") && mw.connect_calls == 1);
+	assert(strcmp(mw.last_pass, "pw123") == 0);
+	ui_console_get_wifi_status(ui, &wst);
+	assert(wst.connected && strcmp(wst.ssid, "MockRig-AP") == 0);
+	ui_console_wifi_disconnect(ui);
+	assert(mw.disconnect_calls == 1);
+	ui_console_get_wifi_status(ui, &wst);
+	assert(!wst.connected);
+	ui_console_set_wifi_ops(ui, NULL, NULL);
+
+	/* OSK must never overlap active text field (0=CMD, 1=DIGI, 2=LOG NOTES, 3=SET WIFI PASS) */
+	for (int f = 0; f < 4; f++) {
+		assert(ui_console_verify_osk_no_overlap(ui, f));
+	}
+
 	/* All 3 faceplate styles */
 	ui_console_set_style(ui, UI_STYLE_DAYLIGHT);
 	assert(ui_console_get_style(ui) == UI_STYLE_DAYLIGHT);
@@ -324,13 +409,31 @@ static void test_backend_digi_log_swr(void)
 	int n2 = be->ops->get_logs(be, logs, 16);
 	assert(n2 == n0);
 
+	/* Station & awards (Call/Grid/POTA/SOTA/IOTA) persistence */
+	assert(be->ops->set_station(be, "K7XYZ", "CN87", "US-1234", "W7W/KG-001", "NA-065") == 0);
+	rig_state_t st;
+	be->ops->get_state(be, &st);
+	assert(strcmp(st.mycall, "K7XYZ") == 0);
+	assert(strcmp(st.mygrid, "CN87") == 0);
+	assert(strcmp(st.pota_ref, "US-1234") == 0);
+	assert(strcmp(st.sota_ref, "W7W/KG-001") == 0);
+	assert(strcmp(st.iota_ref, "NA-065") == 0);
+
 	/* SWR sweep produces valid curve across 40m */
 	rig_swr_point_t pts[41];
 	int np = be->ops->swr_sweep(be, 7000000ULL, 7300000ULL, 25, pts, 41);
 	assert(np == 25 && pts[0].vswr >= 1.0f && pts[0].vswr <= 6.0f);
 
 	be->ops->destroy(be);
-	printf("  [PASS] sim_backend digi_send / log CRUD / swr_sweep\n");
+
+	/* Also verify set_station on QMX profile */
+	rig_backend_t *qmx = sim_backend_create(RIG_PROFILE_QMX);
+	assert(qmx->ops->set_station(qmx, "W7QMX", "DN06", "US-9876", "W7O/WV-002", "NA-066") == 0);
+	qmx->ops->get_state(qmx, &st);
+	assert(strcmp(st.mycall, "W7QMX") == 0 && strcmp(st.pota_ref, "US-9876") == 0 &&
+	       strcmp(st.sota_ref, "W7O/WV-002") == 0 && strcmp(st.iota_ref, "NA-066") == 0);
+	qmx->ops->destroy(qmx);
+	printf("  [PASS] sim_backend digi_send / log CRUD / swr_sweep / set_station\n");
 }
 
 int main(void)
@@ -341,6 +444,6 @@ int main(void)
 	test_panadapter_profile_bounds(RIG_PROFILE_QMX, -36000.0, 12000.0, "qmx");
 	test_panadapter_profile_bounds(RIG_PROFILE_SBITX, -48000.0, 48000.0, "sbitx");
 	test_backend_digi_log_swr();
-	printf("LVGL UI suite: 3/3 display profiles + 2/2 panadapter bounds + DIGI/LOG/SWR passed\n");
+	printf("LVGL UI suite: 3/3 display profiles + 2/2 panadapter bounds + DIGI/LOG/SWR/STATION/WIFI/OSK passed\n");
 	return 0;
 }

@@ -176,11 +176,14 @@ static int qmx_set_pitch(rig_backend_t *b, int32_t hz) {
 	q->cat.state.state_version++;
 	return 0;
 }
-static int qmx_set_station(rig_backend_t *b, const char *call, const char *grid, const char *pota) {
+static int qmx_set_station(rig_backend_t *b, const char *call, const char *grid,
+                           const char *pota, const char *sota, const char *iota) {
 	qmx_ctx_t *q = (qmx_ctx_t *)b->ctx;
 	if (call) snprintf(q->cat.state.mycall, sizeof(q->cat.state.mycall), "%s", call);
 	if (grid) snprintf(q->cat.state.mygrid, sizeof(q->cat.state.mygrid), "%s", grid);
 	if (pota) snprintf(q->cat.state.pota_ref, sizeof(q->cat.state.pota_ref), "%s", pota);
+	if (sota) snprintf(q->cat.state.sota_ref, sizeof(q->cat.state.sota_ref), "%s", sota);
+	if (iota) snprintf(q->cat.state.iota_ref, sizeof(q->cat.state.iota_ref), "%s", iota);
 	q->cat.state.state_version++;
 	return 0;
 }

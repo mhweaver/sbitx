@@ -22,7 +22,35 @@ struct ui_osk {
 	lv_obj_t *active_ta;
 	ui_osk_submit_cb_t on_submit;
 	void *submit_ud;
+
+	/* Saved clearance adjustments restored cleanly on close / field switch */
+	lv_obj_t *padded_scroll_obj;
+	int32_t saved_pad_bottom;
+	lv_obj_t *shifted_modal;
+	int32_t saved_modal_h;
+	lv_dir_t saved_modal_scroll_dir;
+	bool modal_was_shifted;
 };
+
+static void restore_clearance(ui_osk_t *osk)
+{
+	if (!osk) return;
+	if (osk->padded_scroll_obj && lv_obj_is_valid(osk->padded_scroll_obj)) {
+		lv_obj_set_style_pad_bottom(osk->padded_scroll_obj, osk->saved_pad_bottom, 0);
+	}
+	osk->padded_scroll_obj = NULL;
+	osk->saved_pad_bottom = 0;
+
+	if (osk->modal_was_shifted && osk->shifted_modal && lv_obj_is_valid(osk->shifted_modal)) {
+		lv_obj_set_height(osk->shifted_modal, LV_SIZE_CONTENT);
+		lv_obj_set_scroll_dir(osk->shifted_modal, osk->saved_modal_scroll_dir);
+		lv_obj_clear_flag(osk->shifted_modal, LV_OBJ_FLAG_SCROLLABLE);
+		lv_obj_center(osk->shifted_modal);
+	}
+	osk->shifted_modal = NULL;
+	osk->modal_was_shifted = false;
+	osk->saved_modal_h = 0;
+}
 
 static void trigger_submit(ui_osk_t *osk)
 {
@@ -73,8 +101,8 @@ ui_osk_t *ui_osk_create(lv_obj_t *screen, int32_t w, int32_t h,
 	osk->screen_h = h;
 	osk->top_bar_h = met->top_bar_h;
 
-	int32_t hdr_h = met->hidpi ? 48 : 32;
-	int32_t kb_h = met->hidpi ? 290 : (h <= 520 ? 196 : 228);
+	int32_t hdr_h = met->hidpi ? 46 : (h <= 520 ? 30 : 34);
+	int32_t kb_h  = met->hidpi ? 256 : (h <= 520 ? 176 : 220);
 	osk->total_h = hdr_h + kb_h + 6;
 
 	osk->wrap = lv_obj_create(screen);
@@ -166,7 +194,6 @@ ui_osk_t *ui_osk_create(lv_obj_t *screen, int32_t w, int32_t h,
 	lv_obj_set_style_bg_color(osk->kb, ui_col(pal->bg_softkey_active), LV_PART_ITEMS | LV_STATE_CHECKED);
 	lv_obj_set_style_border_color(osk->kb, ui_col(pal->border_focus), LV_PART_ITEMS | LV_STATE_CHECKED);
 	lv_obj_set_style_text_color(osk->kb, ui_col(0xFFFFFFu), LV_PART_ITEMS | LV_STATE_CHECKED);
-
 	lv_obj_set_style_bg_color(osk->kb, ui_col(pal->bg_softkey_active), LV_PART_ITEMS | LV_STATE_PRESSED);
 
 	lv_obj_add_event_cb(osk->kb, on_kb_event, LV_EVENT_READY, osk);
@@ -178,6 +205,7 @@ ui_osk_t *ui_osk_create(lv_obj_t *screen, int32_t w, int32_t h,
 void ui_osk_destroy(ui_osk_t *osk)
 {
 	if (!osk) return;
+	restore_clearance(osk);
 	free(osk);
 }
 
@@ -186,6 +214,10 @@ void ui_osk_open(ui_osk_t *osk, lv_obj_t *ta, const char *title,
                  ui_osk_submit_cb_t on_submit, void *user_data)
 {
 	if (!osk || !ta || !osk->wrap || !osk->kb) return;
+
+	/* Restore any prior modal/scroll adjustment before adjusting for the new field */
+	restore_clearance(osk);
+
 	osk->active_ta = ta;
 	osk->keep_open = keep_open_on_submit;
 	osk->on_submit = on_submit;
@@ -196,17 +228,73 @@ void ui_osk_open(ui_osk_t *osk, lv_obj_t *ta, const char *title,
 	lv_keyboard_set_mode(osk->kb, mode);
 	lv_keyboard_set_textarea(osk->kb, ta);
 
-	/* Position at bottom unless focused text field would be obscured */
-	lv_obj_update_layout(osk->screen);
-	lv_area_t tc;
-	lv_obj_get_coords(ta, &tc);
 	int32_t bot_y = osk->screen_h - osk->total_h;
-	if (tc.y2 > bot_y - 4) {
-		lv_obj_set_pos(osk->wrap, 0, osk->top_bar_h + 2);
-	} else {
-		lv_obj_set_pos(osk->wrap, 0, bot_y);
+	lv_obj_update_layout(osk->screen);
+
+	/* Find either a floating modal ancestor OR the nearest vertically scrollable ancestor */
+	lv_obj_t *modal = NULL;
+	lv_obj_t *scroller = NULL;
+	lv_obj_t *cur = lv_obj_get_parent(ta);
+	while (cur && cur != osk->screen) {
+		if (!modal && lv_obj_has_flag(cur, LV_OBJ_FLAG_FLOATING)) modal = cur;
+		if (!scroller && (lv_obj_get_scroll_dir(cur) & LV_DIR_VER) && lv_obj_has_flag(cur, LV_OBJ_FLAG_SCROLLABLE))
+			scroller = cur;
+		cur = lv_obj_get_parent(cur);
 	}
 
+	if (modal) {
+		int32_t top_y = (osk->screen_h <= 520) ? 4 : (osk->top_bar_h + 4);
+		int32_t max_h = bot_y - top_y - 6;
+		osk->shifted_modal = modal;
+		osk->saved_modal_h = lv_obj_get_height(modal);
+		osk->saved_modal_scroll_dir = lv_obj_get_scroll_dir(modal);
+		osk->modal_was_shifted = true;
+		if (lv_obj_get_height(modal) > max_h && max_h >= 120) {
+			lv_obj_set_height(modal, max_h);
+			lv_obj_add_flag(modal, LV_OBJ_FLAG_SCROLLABLE);
+			lv_obj_set_scroll_dir(modal, LV_DIR_VER);
+		}
+		lv_obj_align(modal, LV_ALIGN_TOP_MID, 0, top_y);
+		lv_obj_update_layout(osk->screen);
+		lv_obj_scroll_to_view_recursive(ta, LV_ANIM_OFF);
+		lv_obj_update_layout(osk->screen);
+	} else if (scroller) {
+		osk->padded_scroll_obj = scroller;
+		osk->saved_pad_bottom = lv_obj_get_style_pad_bottom(scroller, 0);
+		lv_obj_set_style_pad_bottom(scroller, osk->total_h + 24, 0);
+		lv_obj_update_layout(osk->screen);
+
+		lv_area_t tc;
+		lv_obj_get_coords(ta, &tc);
+		int32_t target_bottom = bot_y - 12;
+		if (tc.y2 > target_bottom) {
+			lv_obj_scroll_by(scroller, 0, -(tc.y2 - target_bottom), LV_ANIM_OFF);
+			lv_obj_update_layout(osk->screen);
+		} else {
+			lv_obj_scroll_to_view_recursive(ta, LV_ANIM_OFF);
+			lv_obj_update_layout(osk->screen);
+		}
+	}
+
+	/* Final guarantee: choose a Y placement that has zero vertical overlap with ta */
+	lv_area_t tc;
+	lv_obj_get_coords(ta, &tc);
+	int32_t kb_y = bot_y;
+	if (tc.y2 > bot_y - 4) {
+		int32_t top_slot = osk->top_bar_h + 2;
+		if (tc.y1 >= top_slot + osk->total_h + 4) {
+			kb_y = top_slot;
+		} else if (tc.y2 + 4 + osk->total_h <= osk->screen_h) {
+			kb_y = tc.y2 + 4;
+		} else if (tc.y1 - 4 - osk->total_h >= 0) {
+			kb_y = tc.y1 - 4 - osk->total_h;
+		} else {
+			/* Absolute fallback: place away from the textarea midpoint */
+			kb_y = ((tc.y1 + tc.y2) / 2 < osk->screen_h / 2) ? bot_y : 0;
+		}
+	}
+
+	lv_obj_set_pos(osk->wrap, 0, kb_y);
 	lv_obj_clear_flag(osk->wrap, LV_OBJ_FLAG_HIDDEN);
 	lv_obj_move_foreground(osk->wrap);
 }
@@ -220,12 +308,12 @@ void ui_osk_close(ui_osk_t *osk)
 	osk->submit_ud = NULL;
 	if (osk->kb) lv_keyboard_set_textarea(osk->kb, NULL);
 	if (osk->wrap) lv_obj_add_flag(osk->wrap, LV_OBJ_FLAG_HIDDEN);
+	restore_clearance(osk);
 }
 
-bool ui_osk_is_open(const ui_osk_t *osk)
-{
-	return osk && osk->open;
-}
+bool ui_osk_is_open(const ui_osk_t *osk) { return osk && osk->open; }
+lv_obj_t *ui_osk_active_ta(const ui_osk_t *osk) { return osk ? osk->active_ta : NULL; }
+int32_t ui_osk_height(const ui_osk_t *osk) { return osk ? osk->total_h : 0; }
 
 bool ui_osk_contains_obj(const ui_osk_t *osk, lv_obj_t *obj)
 {
@@ -238,7 +326,4 @@ bool ui_osk_contains_obj(const ui_osk_t *osk, lv_obj_t *obj)
 	return false;
 }
 
-lv_obj_t *ui_osk_root(const ui_osk_t *osk)
-{
-	return osk ? osk->wrap : NULL;
-}
+lv_obj_t *ui_osk_root(const ui_osk_t *osk) { return osk ? osk->wrap : NULL; }

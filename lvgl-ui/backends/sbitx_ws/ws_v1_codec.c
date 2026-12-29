@@ -203,6 +203,8 @@ static void apply_state_fields(ws_v1_codec_t *c, const char *p, size_t n)
 	if (json_get_str(p, n, "mycall", s, sizeof(s))) snprintf(c->state.mycall, sizeof(c->state.mycall), "%s", s);
 	if (json_get_str(p, n, "mygrid", s, sizeof(s))) snprintf(c->state.mygrid, sizeof(c->state.mygrid), "%s", s);
 	if (json_get_str(p, n, "pota_ref", s, sizeof(s))) snprintf(c->state.pota_ref, sizeof(c->state.pota_ref), "%s", s);
+	if (json_get_str(p, n, "sota_ref", s, sizeof(s))) snprintf(c->state.sota_ref, sizeof(c->state.sota_ref), "%s", s);
+	if (json_get_str(p, n, "iota_ref", s, sizeof(s))) snprintf(c->state.iota_ref, sizeof(c->state.iota_ref), "%s", s);
 	if (json_get_num(p, n, "watchdog_ms", &d)) c->state.watchdog_ms = (uint32_t)d;
 	c->state.state_version++;
 }
